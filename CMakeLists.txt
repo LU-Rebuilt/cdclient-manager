@@ -1,0 +1,105 @@
+cmake_minimum_required(VERSION 3.25)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
+project(cdclient-manager VERSION 0.1.0 LANGUAGES CXX DESCRIPTION "LEGO Universe CDClient database manager")
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+
+include(FetchContent)
+FetchContent_Declare(tool_common
+    GIT_REPOSITORY https://github.com/LU-Rebuilt/tool-common.git
+    GIT_TAG main
+)
+FetchContent_MakeAvailable(tool_common)
+
+FetchContent_Declare(nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG v3.11.3
+)
+FetchContent_MakeAvailable(nlohmann_json)
+
+find_package(Qt6 REQUIRED COMPONENTS Widgets Sql)
+
+# SQLite3 — try system, fall back to FetchContent
+find_package(SQLite3 QUIET)
+if(NOT SQLite3_FOUND)
+    FetchContent_Declare(sqlite3
+        URL https://www.sqlite.org/2024/sqlite-amalgamation-3460100.zip
+    )
+    FetchContent_MakeAvailable(sqlite3)
+    add_library(sqlite3_lib STATIC ${sqlite3_SOURCE_DIR}/sqlite3.c)
+    target_include_directories(sqlite3_lib PUBLIC ${sqlite3_SOURCE_DIR})
+    if(NOT TARGET SQLite3::SQLite3)
+        add_library(SQLite3::SQLite3 ALIAS sqlite3_lib)
+    endif()
+endif()
+
+# Embed behavior_schema.json as a C byte array
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/skill_editor/behavior_schema.json SCHEMA_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," SCHEMA_BYTES "${SCHEMA_HEX}")
+string(LENGTH "${SCHEMA_HEX}" SCHEMA_HEX_LEN)
+math(EXPR SCHEMA_BYTE_LEN "${SCHEMA_HEX_LEN} / 2")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/embedded_schema.h
+    "#pragma once\n"
+    "#include <cstddef>\n"
+    "// Auto-generated — do not edit.\n"
+    "static const unsigned char EMBEDDED_BEHAVIOR_SCHEMA_DATA[] = {\n"
+    "${SCHEMA_BYTES}\n"
+    "};\n"
+    "inline const char* const EMBEDDED_BEHAVIOR_SCHEMA = reinterpret_cast<const char*>(EMBEDDED_BEHAVIOR_SCHEMA_DATA);\n"
+    "inline const size_t EMBEDDED_BEHAVIOR_SCHEMA_LEN = ${SCHEMA_BYTE_LEN};\n"
+)
+
+add_executable(cdclient_manager
+    src/main.cpp
+    src/main_window.cpp                         src/main_window.h
+    # Core: database infrastructure
+    src/core/db_manager.cpp                     src/core/db_manager.h
+    src/core/schema_patcher.cpp                 src/core/schema_patcher.h
+    src/core/sysdiagrams_decoder.cpp            src/core/sysdiagrams_decoder.h
+    src/core/table_model.cpp                    src/core/table_model.h
+    src/core/undo_commands.cpp                  src/core/undo_commands.h
+    # Panels: top-level tab widgets
+    src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
+    src/panels/patch_log_panel.cpp              src/panels/patch_log_panel.h
+    src/panels/schema_diagram_panel.cpp         src/panels/schema_diagram_panel.h
+    # Loot & Vendors
+    src/loot/loot_panel.cpp                     src/loot/loot_panel.h
+    src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
+    src/loot/object_loot_panel.cpp              src/loot/object_loot_panel.h
+    src/loot/loot_manager_panel.cpp             src/loot/loot_manager_panel.h
+    # Skill editor (ported from skill-editor repo)
+    src/skill_editor/skill_editor_panel.cpp     src/skill_editor/skill_editor_panel.h
+    src/skill_editor/main_window.cpp            src/skill_editor/main_window.h
+    src/skill_editor/behavior_model.cpp         src/skill_editor/behavior_model.h
+    src/skill_editor/db_source.cpp              src/skill_editor/db_source.h
+    src/skill_editor/node_editor.cpp            src/skill_editor/node_editor.h
+    src/skill_editor/object_skills_panel.cpp    src/skill_editor/object_skills_panel.h
+    src/skill_editor/param_delegate.cpp         src/skill_editor/param_delegate.h
+    src/skill_editor/tree_scene.cpp             src/skill_editor/tree_scene.h
+    src/skill_editor/undo_commands.cpp          src/skill_editor/undo_commands.h
+    src/skill_editor/zoomable_view.h
+)
+target_link_libraries(cdclient_manager PRIVATE
+    qt_common
+    Qt6::Widgets
+    Qt6::Sql
+    SQLite3::SQLite3
+    nlohmann_json::nlohmann_json
+)
+target_include_directories(cdclient_manager PRIVATE
+    src               # for main_window.h and cross-subdir includes
+    src/core
+    src/panels
+    src/loot
+    src/skill_editor
+    ${CMAKE_CURRENT_BINARY_DIR}   # for embedded_schema.h
+)
+
+add_custom_command(TARGET cdclient_manager POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/skill_editor/behavior_schema.json
+        $<TARGET_FILE_DIR:cdclient_manager>/behavior_schema.json
+)
