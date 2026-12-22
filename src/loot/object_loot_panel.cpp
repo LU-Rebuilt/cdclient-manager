@@ -178,23 +178,23 @@ void ObjectLootPanel::populate_object_list() {
     db_.query(sql, [&](sqlite3_stmt* s) {
         int  lot   = sqlite3_column_int(s, 0);
         int  comp  = sqlite3_column_int(s, 1);
-        auto* src_v = sqlite3_column_text(s, 2);
-        auto* nm_v  = sqlite3_column_text(s, 3);
-        auto* typ_v = sqlite3_column_text(s, 4);
+        const QString src_v = db_.text(s, 2);
+        const QString nm_v = db_.text(s, 3);
+        const QString typ_v = db_.text(s, 4);
         int  lmi   = sqlite3_column_int(s, 5);
         int  life  = sqlite3_column_int(s, 6);
         int  fac   = sqlite3_column_int(s, 7);
 
         auto* item = new QTreeWidgetItem(object_list_);
-        item->setText(0, nm_v  ? QString::fromUtf8(reinterpret_cast<const char*>(nm_v))  : "");
+        item->setText(0, nm_v);
         item->setText(1, QString::number(lot));
-        item->setText(2, typ_v ? QString::fromUtf8(reinterpret_cast<const char*>(typ_v)) : "");
+        item->setText(2, typ_v);
         item->setText(3, lmi > 0 ? QString::number(lmi) : "—");
         item->setText(4, life > 0 ? QString::number(life) : "");
         item->setText(5, fac != 0 ? QString::number(fac) : "");
         item->setData(0, Qt::UserRole, comp);   // component_id
         item->setData(0, Qt::UserRole+1,        // source table
-            src_v ? QString::fromUtf8(reinterpret_cast<const char*>(src_v)) : "");
+            src_v);
     });
 
     on_filter_changed(search_edit_->text());
@@ -229,7 +229,7 @@ void ObjectLootPanel::populate_drop_table(int lmi, int currency_index) {
         drop_table_->insertRow(row);
 
         int lot = sqlite3_column_int(stmt, 0);
-        auto* nm = sqlite3_column_text(stmt, 1);
+        const QString nm = db_.text(stmt, 1);
         int rarity = sqlite3_column_int(stmt, 2);
         double pct = sqlite3_column_double(stmt, 3);
         int mission = sqlite3_column_int(stmt, 4);
@@ -238,7 +238,7 @@ void ObjectLootPanel::populate_drop_table(int lmi, int currency_index) {
         lot_item->setData(Qt::DisplayRole, lot);
         drop_table_->setItem(row, 0, lot_item);
         drop_table_->setItem(row, 1, new QTableWidgetItem(
-            nm ? QString::fromUtf8(reinterpret_cast<const char*>(nm)) : ""));
+            nm));
 
         const QString rarity_str = rarity > 0 ? QString::number(rarity) : QString();
         drop_table_->setItem(row, 2, new QTableWidgetItem(rarity_str));

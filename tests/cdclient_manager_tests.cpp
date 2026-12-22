@@ -88,6 +88,32 @@ static void test_table_edits() {
     CHECK(error.contains("no longer"));
 }
 
+static void test_encodings() {
+    QTemporaryDir dir;
+    for (const char* bytes : {"c398", "d8"}) {  // Ø in UTF-8 and in Windows-1252
+        const std::string path = dir.filePath(bytes).toStdString();
+        {
+            DbManager db;
+            db.open(path);
+            db.exec(std::string("CREATE TABLE Objects (id INT32, name TEXT4); INSERT INTO Objects VALUES (1, CAST(x'41") + bytes + "' AS TEXT));");
+        }
+        DbManager db;
+        db.open(path);
+        QUndoStack undo;
+        TableModel model(db, &undo);
+        model.load("Objects");
+        const QString shown = model.data(model.index(0, 1)).toString();
+        CHECK(shown == QString::fromUtf8("A\xC3\x98"));
+        CHECK(model.setData(model.index(0, 1), QString::fromUtf8("\xC3\x98 it\xE2\x80\x99s")));
+        const bool old = QByteArray(bytes) == "d8";
+        CHECK(one(db, "SELECT hex(name) FROM Objects") == (old ? "D82069749273" : "C398206974E2809973"));
+        undo.undo();
+        CHECK(one(db, "SELECT lower(hex(name)) FROM Objects") == QString("41") + bytes);
+        CHECK(model.setData(model.index(0, 1), QString::fromUtf8("\xE6\xBC\xA2")) != old);  // 漢 fits only UTF-8
+        CHECK(one(db, "SELECT count(*) FROM Objects WHERE name IS NOT NULL") == "1");
+    }
+}
+
 static void test_relations() {
     DbManager db;
     db.open(":memory:");
@@ -248,6 +274,7 @@ static void test_loot(const QString& path) {
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     test_table_edits();
+    test_encodings();
     test_relations();
     if (argc > 1) {
         test_real(argv[1]);

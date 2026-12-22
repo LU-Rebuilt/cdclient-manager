@@ -57,7 +57,7 @@ void TableModel::reload() {
                         row.cells.emplace_back(QByteArray(static_cast<const char*>(sqlite3_column_blob(s, i)), sqlite3_column_bytes(s, i)));
                         break;
                     default:
-                        row.cells.emplace_back(QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(s, i)), sqlite3_column_bytes(s, i)));
+                        row.cells.emplace_back(db_.text(s, i));
                 }
             }
             rows_.push_back(std::move(row));

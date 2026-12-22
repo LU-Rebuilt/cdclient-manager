@@ -171,8 +171,8 @@ QString LootPanel::object_name(int lot) {
     QString result;
     db_.query("SELECT COALESCE(NULLIF(displayName,''),NULLIF(name,'')) FROM Objects WHERE id=?;",
         [&](sqlite3_stmt* s) {
-            auto* v = sqlite3_column_text(s, 0);
-            if (v) result = QString::fromUtf8(reinterpret_cast<const char*>(v));
+            const QString v = db_.text(s, 0);
+            result = v;
         }, {lot});
     return result.isEmpty() ? QString("LOT %1").arg(lot) : result;
 }
@@ -245,8 +245,8 @@ void LootPanel::populate_matrix_list() {
         MatrixEntry e;
         e.index      = sqlite3_column_int(s, 0);
         e.npc_editor = sqlite3_column_int(s, 1) != 0;
-        auto* ub = sqlite3_column_text(s, 2);
-        e.used_by = ub ? QString::fromUtf8(reinterpret_cast<const char*>(ub)) : "";
+        const QString ub = db_.text(s, 2);
+        e.used_by = ub;
         entries.push_back(e);
     });
 

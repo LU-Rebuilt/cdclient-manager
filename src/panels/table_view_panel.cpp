@@ -91,7 +91,7 @@ void TableViewPanel::on_filter_changed(const QString& text) {
         for (size_t i = 0; i < cols.size(); ++i) {
             if (i > 0) where += " OR ";
             where += "CAST(" + DbManager::quoted(cols[i]) + " AS TEXT) LIKE '%" +
-                     QString(text).replace("'", "''").toStdString() + "%'";
+                     db_.encoded(QString(text).replace("'", "''")) + "%'";
         }
     }
     model_->load(model_->current_table(), where);

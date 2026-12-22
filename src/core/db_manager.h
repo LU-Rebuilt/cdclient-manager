@@ -52,12 +52,18 @@ public:
     void commit();
     void rollback();
 
+    // A text column. fdb_converter keeps the game's Windows-1252 bytes, other converters write
+    // UTF-8; open() finds out which it is, and run() and query() store text the same way.
+    QString text(sqlite3_stmt* s, int column) const;
+    std::string encoded(const QString& text) const;  // text as the database stores it
+
     // "name", safe to put in a statement.
     static std::string quoted(const std::string& name);
 
 private:
     sqlite3* db_ = nullptr;
     std::string path_;
+    bool is_1252_ = false;
 };
 
 } // namespace cdclient_manager

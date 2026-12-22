@@ -141,8 +141,8 @@ void VendorPanel::populate_vendor_list() {
         int  lmi = sqlite3_column_int(s, 1);
         double buy = sqlite3_column_double(s, 2);
         double sel = sqlite3_column_double(s, 3);
-        auto* nm_v = sqlite3_column_text(s, 4);
-        QString nm = nm_v ? QString::fromUtf8(reinterpret_cast<const char*>(nm_v)) : "";
+        const QString nm_v = db_.text(s, 4);
+        QString nm = nm_v;
 
         auto* item = new QTreeWidgetItem(vendor_list_);
         item->setText(0, nm);
@@ -180,9 +180,9 @@ void VendorPanel::populate_vendor_stock(int lmi) {
         stock_table_->insertRow(row);
         stock_table_->setItem(row, 0, new QTableWidgetItem(
             QString::number(sqlite3_column_int(stmt, 0))));
-        auto* nm = sqlite3_column_text(stmt, 1);
+        const QString nm = db_.text(stmt, 1);
         stock_table_->setItem(row, 1, new QTableWidgetItem(
-            nm ? QString::fromUtf8(reinterpret_cast<const char*>(nm)) : ""));
+            nm));
         stock_table_->setItem(row, 2, new QTableWidgetItem(
             QString::number(sqlite3_column_int(stmt, 2))));
         stock_table_->setItem(row, 3, new QTableWidgetItem(
