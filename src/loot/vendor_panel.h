@@ -7,7 +7,9 @@
 
 #include "core/db_manager.h"
 
+#include <QVariant>
 #include <QWidget>
+#include <array>
 #include <QTreeWidget>
 #include <QTableWidget>
 #include <QLineEdit>
@@ -42,6 +44,9 @@ private:
 
     DbManager& db_;
     QUndoStack* undo_stack_;
+    void remember_shown();
+    std::array<QVariant, 4> shown_;  // what the four boxes showed when loaded or saved
+
 
     QLineEdit*   filter_edit_;
     QTreeWidget* vendor_list_;

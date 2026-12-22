@@ -9,14 +9,12 @@
 //   2. Patches are idempotent — re-running them is a no-op if already applied.
 //   3. The apply log is stored in _patch_log so you can see what ran and when.
 //
-// Patch scripts typically use the SQLite "PRAGMA foreign_key_check" pattern:
-//   - Rename the old table.
-//   - Recreate it with proper column types, NOT NULL, and FOREIGN KEY clauses.
-//   - Copy data back.
-//   - Drop the renamed copy.
+// A patch script holds no BEGIN, COMMIT or PRAGMA: apply_patch() runs it in a transaction
+// with foreign keys switched off.
 
 #include "db_manager.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -36,6 +34,8 @@ struct PatchRecord {
 struct PatchResult {
     bool success = false;
     std::string error;       // empty on success
+    std::string name;        // set by apply_all
+    size_t new_violations = 0;  // rows that already broke the new relation; they are kept
 };
 
 class SchemaPatcher {
@@ -56,8 +56,9 @@ public:
     // Apply a single patch by name.  No-op if already applied.
     PatchResult apply_patch(const std::string& name);
 
-    // Apply all unapplied patches in registration order.
-    std::vector<PatchResult> apply_all();
+    // Apply all unapplied patches in registration order. before_each runs before every one,
+    // so that SQL made from the current tables can be renewed.
+    std::vector<PatchResult> apply_all(const std::function<void()>& before_each = {});
 
     // Validate FK integrity across all tables; returns list of violation messages.
     std::vector<std::string> check_fk_integrity();

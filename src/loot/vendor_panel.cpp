@@ -1,5 +1,6 @@
 #include "vendor_panel.h"
 
+#include <QMessageBox>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QFormLayout>
@@ -209,6 +210,7 @@ void VendorPanel::on_vendor_selected() {
         buy_spin_->setValue(sqlite3_column_double(stmt, 1));
         sell_spin_->setValue(sqlite3_column_double(stmt, 2));
         refresh_spin_->setValue(sqlite3_column_double(stmt, 3));
+        remember_shown();
         loading_ = false;
 
         detail_label_->setText(items.first()->text(0));
@@ -217,20 +219,33 @@ void VendorPanel::on_vendor_selected() {
     sqlite3_finalize(stmt);
 }
 
+void VendorPanel::remember_shown() {
+    shown_ = {lmi_spin_->value(), buy_spin_->value(), sell_spin_->value(), refresh_spin_->value()};
+}
+
 void VendorPanel::on_save_vendor() {
     if (current_vendor_id_ < 0 || !db_.is_open()) return;
-    sqlite3_stmt* stmt = nullptr;
-    sqlite3_prepare_v2(db_.handle(),
-        "UPDATE VendorComponent SET LootMatrixIndex=?, buyScalar=?, "
-        "sellScalar=?, refreshTimeSeconds=? WHERE id=?;",
-        -1, &stmt, nullptr);
-    sqlite3_bind_int(stmt, 1, lmi_spin_->value());
-    sqlite3_bind_double(stmt, 2, buy_spin_->value());
-    sqlite3_bind_double(stmt, 3, sell_spin_->value());
-    sqlite3_bind_double(stmt, 4, refresh_spin_->value());
-    sqlite3_bind_int(stmt, 5, current_vendor_id_);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    // Only what was changed, so a number the boxes show rounded stays as it is.
+    std::string set;
+    std::vector<QVariant> values;
+    auto add = [&](const char* column, const QVariant& value, const QVariant& shown) {
+        if (value == shown) return;
+        set += (set.empty() ? "" : ", ") + std::string(column) + "=?";
+        values.push_back(value);
+    };
+    add("LootMatrixIndex", lmi_spin_->value(), shown_[0]);
+    add("buyScalar", buy_spin_->value(), shown_[1]);
+    add("sellScalar", sell_spin_->value(), shown_[2]);
+    add("refreshTimeSeconds", refresh_spin_->value(), shown_[3]);
+    if (values.empty()) return;
+    values.push_back(current_vendor_id_);
+    try {
+        db_.run("UPDATE VendorComponent SET " + set + " WHERE id=?;", values);
+    } catch (const DbError& e) {
+        QMessageBox::warning(this, "Not Saved", QString::fromUtf8(e.what()));
+        return;
+    }
+    remember_shown();
 
     populate_vendor_stock(lmi_spin_->value());
     populate_vendor_list(); // refresh scalar columns in list

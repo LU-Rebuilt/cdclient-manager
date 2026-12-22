@@ -2,36 +2,31 @@
 
 namespace cdclient_manager {
 
-EditCellCommand::EditCellCommand(DbManager& db,
-                                 TableModel* model,
-                                 const QModelIndex& index,
-                                 const QString& old_value,
-                                 const QString& new_value,
-                                 QUndoCommand* parent)
-    : QUndoCommand(parent)
-    , db_(db)
-    , model_(model)
-    , index_(index)
-    , old_value_(old_value)
-    , new_value_(new_value) {
-    setText(QString("Edit %1").arg(
-        model->headerData(index.column(), Qt::Horizontal).toString()));
+EditCellCommand::EditCellCommand(TableModel* model, std::string table, int64_t rowid, std::string column,
+                                 QVariant old_value, QVariant new_value)
+    : model_(model)
+    , table_(std::move(table))
+    , rowid_(rowid)
+    , column_(std::move(column))
+    , old_value_(std::move(old_value))
+    , new_value_(std::move(new_value)) {
+    setText(QString("Edit %1.%2").arg(QString::fromStdString(table_), QString::fromStdString(column_)));
 }
 
-void EditCellCommand::undo() {
-    model_->setData(index_, old_value_, Qt::EditRole);
-}
+void EditCellCommand::undo() { write(old_value_); }
 
 void EditCellCommand::redo() {
-    model_->setData(index_, new_value_, Qt::EditRole);
+    if (written_) written_ = false;
+    else write(new_value_);
 }
 
-bool EditCellCommand::mergeWith(const QUndoCommand* other) {
-    if (other->id() != id()) return false;
-    const auto* o = static_cast<const EditCellCommand*>(other);
-    if (o->index_ != index_) return false;
-    new_value_ = o->new_value_;
-    return true;
+void EditCellCommand::write(const QVariant& value) {
+    try {
+        model_->write_cell(table_, rowid_, column_, value);
+    } catch (const DbError& e) {
+        setObsolete(true);
+        emit model_->edit_error(QString::fromUtf8(e.what()));
+    }
 }
 
 } // namespace cdclient_manager

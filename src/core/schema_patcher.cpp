@@ -76,22 +76,9 @@ std::vector<PatchRecord> SchemaPatcher::list_patches() {
 }
 
 PatchResult SchemaPatcher::apply_patch(const std::string& name) {
-    // Check if already applied.
     bool already = false;
-    db_.query(
-        "SELECT 1 FROM _patch_log WHERE patch_name = ? AND success = 1 LIMIT 1;",
-        [&](sqlite3_stmt*) { already = true; });
-
-    // Bind name for the above query — re-run with bind.
-    {
-        sqlite3_stmt* chk = nullptr;
-        sqlite3_prepare_v2(db_.handle(),
-            "SELECT 1 FROM _patch_log WHERE patch_name = ? AND success = 1 LIMIT 1;",
-            -1, &chk, nullptr);
-        sqlite3_bind_text(chk, 1, name.c_str(), -1, SQLITE_TRANSIENT);
-        already = sqlite3_step(chk) == SQLITE_ROW;
-        sqlite3_finalize(chk);
-    }
+    db_.query("SELECT 1 FROM _patch_log WHERE patch_name = ? AND success = 1 LIMIT 1;",
+              [&](sqlite3_stmt*) { already = true; }, {QString::fromStdString(name)});
     if (already)
         return {true, ""};
 
@@ -111,18 +98,23 @@ PatchResult SchemaPatcher::apply_patch(const std::string& name) {
     if (patch_sql.empty())
         return {false, "Patch not found: " + name};
 
-    // Run the patch inside a transaction.
+    // Relations are off while tables are made again. That can only be set outside a transaction.
     PatchResult result;
     try {
+        const size_t before = check_fk_integrity().size();
+        db_.exec("PRAGMA foreign_keys = OFF;");
         db_.begin();
         db_.exec(patch_sql);
         db_.commit();
         result.success = true;
+        const size_t after = check_fk_integrity().size();
+        if (after > before) result.new_violations = after - before;
     } catch (const DbError& e) {
-        db_.rollback();
+        if (!sqlite3_get_autocommit(db_.handle())) db_.rollback();
         result.success = false;
         result.error   = e.what();
     }
+    db_.exec("PRAGMA foreign_keys = ON;");
 
     // Record the outcome.
     sqlite3_stmt* log = nullptr;
@@ -138,12 +130,13 @@ PatchResult SchemaPatcher::apply_patch(const std::string& name) {
     return result;
 }
 
-std::vector<PatchResult> SchemaPatcher::apply_all() {
-    auto patches = list_patches();
+std::vector<PatchResult> SchemaPatcher::apply_all(const std::function<void()>& before_each) {
     std::vector<PatchResult> results;
-    for (const auto& p : patches) {
-        if (!p.applied)
-            results.push_back(apply_patch(p.name));
+    for (const auto& p : list_patches()) {
+        if (p.applied) continue;
+        if (before_each) before_each();
+        results.push_back(apply_patch(p.name));
+        results.back().name = p.name;
     }
     return results;
 }

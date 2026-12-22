@@ -1,4 +1,5 @@
 #include "sysdiagrams_decoder.h"
+#include "schema_patcher.h"
 
 #include <sqlite3.h>
 #include <cstring>
@@ -296,33 +297,42 @@ static std::vector<TableLayout> parse_o_stream(const std::vector<uint8_t>& o_dat
 }
 
 // ---------------------------------------------------------------------------
-// Column resolution: find shared column between parent and child tables.
-// The FK column in the child has the same name as the PK column in the parent.
+// Column resolution. The diagram names only the tables. Most relations use a column that both
+// tables have; the others were matched by name and by counting which values are found in the
+// parent (1.10.64).
 // ---------------------------------------------------------------------------
 
-static std::string resolve_fk_column(DbManager& db,
-                                     const std::string& parent,
-                                     const std::string& child) {
-    // Get parent columns
-    std::vector<std::string> parent_cols = db.column_names(parent);
-    if (parent_cols.empty()) return "";
-
-    // Get child columns
-    std::vector<std::string> child_cols = db.column_names(child);
-    if (child_cols.empty()) return "";
-
-    // Find columns that appear in both (case-insensitive)
-    for (const auto& pc : parent_cols) {
-        for (const auto& cc : child_cols) {
-            if (pc.size() == cc.size()) {
-                bool match = true;
-                for (size_t i = 0; i < pc.size(); ++i)
-                    if (tolower(pc[i]) != tolower(cc[i])) { match=false; break; }
-                if (match) return pc; // use parent's casing
-            }
-        }
+static void resolve_fk_columns(DbManager& db, FkRelationship& fk) {
+    struct Known { const char *child, *parent, *column, *parent_column; };
+    static const Known known[] = {
+        {"BaseCombatAIComponent", "AICombatRoles", "combatRole", "id"},
+        {"SpeedchatMenu", "Emotes", "emoteId", "id"},
+        {"Blueprints", "map_BlueprintCategory", "categoryid", "id"},
+        {"BehaviorEffect", "MotionFX", "motionID", "id"},
+        {"ItemComponent", "AccessoryDefaultLoc", "offsetGroupID", "GroupID"},
+        {"BrickIDTable", "Objects", "NDObjectID", "id"},
+        {"CurrencyDenominations", "Objects", "objectid", "id"},
+        {"ObjectSkills", "Objects", "objectTemplate", "id"},
+    };
+    const auto parent_cols = db.column_names(fk.parent), child_cols = db.column_names(fk.child);
+    auto find = [](const std::vector<std::string>& cols, const std::string& name) {
+        for (const auto& c : cols)
+            if (QString::fromStdString(c).compare(QString::fromStdString(name), Qt::CaseInsensitive) == 0) return c;
+        return std::string();
+    };
+    for (const Known& k : known) {
+        if (fk.child != k.child || fk.parent != k.parent) continue;
+        fk.column = find(child_cols, k.column);
+        fk.parent_column = find(parent_cols, k.parent_column);
+        return;
     }
-    return "";
+    for (const auto& pc : parent_cols) {
+        const std::string cc = find(child_cols, pc);
+        if (cc.empty()) continue;
+        fk.column = cc;
+        fk.parent_column = pc;
+        return;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -363,56 +373,69 @@ DiagramData decode_sysdiagrams(DbManager& db) {
 
     // Resolve FK column names against live schema
     for (auto& fk : result.fks)
-        fk.column = resolve_fk_column(db, fk.parent, fk.child);
+        resolve_fk_columns(db, fk);
 
     return result;
 }
 
 std::string fk_patch_sql(const FkRelationship& fk, DbManager& db) {
-    if (fk.column.empty()) return "";
+    if (fk.column.empty() || fk.parent_column.empty()) return "";
+    const auto q = [](const std::string& name) { return DbManager::quoted(name); };
 
-    // Build the recreate-with-FK pattern.
-    // We need the full column list + types from the child table.
-    struct ColInfo { std::string name, type; int pk; };
-    std::vector<ColInfo> cols;
-    db.query("PRAGMA table_info(" + fk.child + ");", [&](sqlite3_stmt* s) {
-        ColInfo c;
-        c.name = reinterpret_cast<const char*>(sqlite3_column_text(s, 1));
-        c.type = reinterpret_cast<const char*>(sqlite3_column_text(s, 2));
-        c.pk   = sqlite3_column_int(s, 5);
-        cols.push_back(c);
+    bool exists = false;
+    db.query("PRAGMA foreign_key_list(" + q(fk.child) + ");", [&](sqlite3_stmt* s) {
+        exists |= fk.parent == reinterpret_cast<const char*>(sqlite3_column_text(s, 2)) &&
+                  fk.column == reinterpret_cast<const char*>(sqlite3_column_text(s, 3));
     });
-    if (cols.empty()) return "";
+    if (exists) return "";
+
+    // The table as it is now, with the relation added at the end, so relations added
+    // earlier stay.
+    std::string create;
+    std::vector<std::string> others;  // its indexes and triggers
+    db.query("SELECT type, sql FROM sqlite_master WHERE tbl_name = ? AND sql IS NOT NULL;", [&](sqlite3_stmt* s) {
+        const std::string text = reinterpret_cast<const char*>(sqlite3_column_text(s, 1));
+        if (std::string(reinterpret_cast<const char*>(sqlite3_column_text(s, 0))) == "table") create = text;
+        else others.push_back(text);
+    }, {QString::fromStdString(fk.child)});
+    const size_t open = create.find('('), close = create.rfind(')');
+    if (open == std::string::npos || close == std::string::npos) return "";
+
+    const std::string temp = "_new_" + fk.child;
+    std::string columns;
+    bool rowid_column = false;
+    db.query("PRAGMA table_info(" + q(fk.child) + ");", [&](sqlite3_stmt* s) {
+        columns += ", " + q(reinterpret_cast<const char*>(sqlite3_column_text(s, 1)));
+        rowid_column |= sqlite3_column_int(s, 5) > 0;
+    });
+    columns = rowid_column ? columns.substr(2) : "rowid" + columns;  // keep the row numbers
 
     std::ostringstream sql;
-    sql << "-- Patch: add FK from " << fk.child << "." << fk.column
-        << " -> " << fk.parent << "." << fk.column << "\n";
-    sql << "PRAGMA foreign_keys = OFF;\n";
-    sql << "BEGIN;\n";
-
-    // Rename old table
-    sql << "ALTER TABLE \"" << fk.child << "\" RENAME TO \"_old_" << fk.child << "\";\n";
-
-    // Recreate with FK
-    sql << "CREATE TABLE \"" << fk.child << "\" (\n";
-    for (size_t i = 0; i < cols.size(); ++i) {
-        sql << "    \"" << cols[i].name << "\" " << cols[i].type;
-        if (cols[i].pk) sql << " PRIMARY KEY";
-        if (i+1 < cols.size()) sql << ",";
-        sql << "\n";
-    }
-    sql << "    , FOREIGN KEY (\"" << fk.column << "\") REFERENCES \""
-        << fk.parent << "\"(\"" << fk.column << "\")\n";
-    sql << ");\n";
-
-    // Copy data
-    sql << "INSERT INTO \"" << fk.child << "\" SELECT * FROM \"_old_" << fk.child << "\";\n";
-    sql << "DROP TABLE \"_old_" << fk.child << "\";\n";
-
-    sql << "COMMIT;\n";
-    sql << "PRAGMA foreign_keys = ON;\n";
-
+    sql << "-- " << fk.child << "." << fk.column << " -> " << fk.parent << "." << fk.parent_column << "\n"
+        // SQLite wants the parent's column to be unique.
+        << "CREATE UNIQUE INDEX IF NOT EXISTS " << q("unique_" + fk.parent + "_" + fk.parent_column)
+        << " ON " << q(fk.parent) << "(" << q(fk.parent_column) << ");\n"
+        << "CREATE TABLE " << q(temp) << " " << create.substr(open, close - open)
+        << ",\n    FOREIGN KEY (" << q(fk.column) << ") REFERENCES " << q(fk.parent)
+        << "(" << q(fk.parent_column) << ")" << create.substr(close) << ";\n"
+        << "INSERT INTO " << q(temp) << " (" << columns << ") SELECT " << columns << " FROM " << q(fk.child) << ";\n"
+        << "DROP TABLE " << q(fk.child) << ";\n"
+        << "ALTER TABLE " << q(temp) << " RENAME TO " << q(fk.child) << ";\n";
+    for (const std::string& other : others) sql << other << ";\n";
     return sql.str();
+}
+
+int register_fk_patches(DbManager& db, SchemaPatcher& patcher) {
+    const DiagramData data = decode_sysdiagrams(db);
+    int registered = 0;
+    for (const auto& fk : data.fks) {
+        const std::string sql = fk_patch_sql(fk, db);
+        if (sql.empty()) continue;
+        patcher.register_patch(fk.fk_name, "From the database diagram: " + fk.child + "." + fk.column + " -> " +
+                                               fk.parent + "." + fk.parent_column, sql);
+        ++registered;
+    }
+    return registered;
 }
 
 } // namespace cdclient_manager

@@ -42,12 +42,51 @@ void DbManager::exec(const std::string& sql) {
     }
 }
 
-int DbManager::query(const std::string& sql,
-                     std::function<void(sqlite3_stmt*)> row_cb) {
+std::string DbManager::quoted(const std::string& name) {
+    std::string out = "\"";
+    for (char c : name) {
+        if (c == '"') out += '"';
+        out += c;
+    }
+    return out + '"';
+}
+
+static sqlite3_stmt* prepare(sqlite3* db, const std::string& sql, const std::vector<QVariant>& values) {
     sqlite3_stmt* stmt = nullptr;
-    int rc = sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr);
-    if (rc != SQLITE_OK)
-        throw DbError(std::string("prepare: ") + sqlite3_errmsg(db_) + "\nSQL: " + sql);
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
+        throw DbError(std::string("prepare: ") + sqlite3_errmsg(db) + "\nSQL: " + sql);
+    for (size_t i = 0; i < values.size(); ++i) {
+        const QVariant& v = values[i];
+        const int n = static_cast<int>(i) + 1;
+        switch (v.typeId()) {
+            case QMetaType::UnknownType: sqlite3_bind_null(stmt, n); break;
+            case QMetaType::Bool:
+            case QMetaType::Int:
+            case QMetaType::LongLong: sqlite3_bind_int64(stmt, n, v.toLongLong()); break;
+            case QMetaType::Double: sqlite3_bind_double(stmt, n, v.toDouble()); break;
+            default: {
+                const QByteArray text = v.toString().toUtf8();
+                sqlite3_bind_text(stmt, n, text.constData(), static_cast<int>(text.size()), SQLITE_TRANSIENT);
+            }
+        }
+    }
+    return stmt;
+}
+
+int DbManager::run(const std::string& sql, const std::vector<QVariant>& values) {
+    sqlite3_stmt* stmt = prepare(db_, sql, values);
+    const int rc = sqlite3_step(stmt);
+    const std::string error = sqlite3_errmsg(db_);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) throw DbError(error);
+    return sqlite3_changes(db_);
+}
+
+int DbManager::query(const std::string& sql,
+                     std::function<void(sqlite3_stmt*)> row_cb,
+                     const std::vector<QVariant>& values) {
+    sqlite3_stmt* stmt = prepare(db_, sql, values);
+    int rc;
 
     int rows = 0;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
@@ -73,8 +112,7 @@ std::vector<std::string> DbManager::table_names() {
 
 std::vector<std::string> DbManager::column_names(const std::string& table) {
     std::vector<std::string> cols;
-    // table_info is safe here — table name comes from sqlite_master, not user input.
-    query("PRAGMA table_info(" + table + ");",
+    query("PRAGMA table_info(" + quoted(table) + ");",
           [&](sqlite3_stmt* s) {
               cols.emplace_back(
                   reinterpret_cast<const char*>(sqlite3_column_text(s, 1)));

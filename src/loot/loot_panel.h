@@ -44,6 +44,7 @@ private slots:
     void on_remove_loot_item();
     void on_matrix_cell_changed(int row, int col);
     void on_loot_cell_changed(int row, int col);
+    void on_rarity_cell_changed(int row, int col);
     void on_filter_changed(const QString& text);
 
 private:
@@ -52,6 +53,8 @@ private:
     void populate_loot_table(int loot_table_index);
     void populate_rarity_table(int rarity_table_index);
     QString object_name(int lot);
+    // Run one change; on failure say so and return false.
+    bool change(const std::string& sql, const std::vector<QVariant>& values);
 
     DbManager& db_;
     QUndoStack* undo_stack_;

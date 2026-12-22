@@ -1,5 +1,5 @@
 #include "skill_editor_panel.h"
-#include "main_window.h"
+#include "src/main_window.h"  // the skill editor's
 
 #include <QVBoxLayout>
 #include <QStatusBar>

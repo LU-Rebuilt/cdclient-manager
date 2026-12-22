@@ -1,4 +1,5 @@
 #include "patch_log_panel.h"
+#include "core/sysdiagrams_decoder.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -67,6 +68,11 @@ PatchLogPanel::PatchLogPanel(DbManager& db, QWidget* parent)
     layout->addWidget(status_label_);
 }
 
+static QString violation_note(const PatchResult& r) {
+    if (r.new_violations == 0) return {};
+    return QString(" (%1 existing rows point to something that is not there; they are kept)").arg(r.new_violations);
+}
+
 void PatchLogPanel::refresh() {
     if (!db_.is_open()) return;
     patcher_.init();
@@ -98,9 +104,10 @@ void PatchLogPanel::on_apply() {
     auto* item = patch_list_->currentItem();
     if (!item) return;
     auto name = item->data(Qt::UserRole).toString().toStdString();
+    register_fk_patches(db_, patcher_);  // made for the tables as they are now
     auto result = patcher_.apply_patch(name);
     if (result.success) {
-        append_log(QString("[OK] %1").arg(QString::fromStdString(name)));
+        append_log("[OK] " + QString::fromStdString(name) + violation_note(result));
         emit patches_applied();
     } else {
         append_log(QString("[FAIL] %1: %2")
@@ -111,11 +118,12 @@ void PatchLogPanel::on_apply() {
 }
 
 void PatchLogPanel::on_apply_all() {
-    auto results = patcher_.apply_all();
+    auto results = patcher_.apply_all([this] { register_fk_patches(db_, patcher_); });
     int ok = 0, fail = 0;
     for (const auto& r : results) {
-        if (r.success) ++ok;
-        else { ++fail; append_log(QString("[FAIL] %1").arg(QString::fromStdString(r.error))); }
+        const QString name = QString::fromStdString(r.name);
+        if (r.success) { ++ok; append_log("[OK] " + name + violation_note(r)); }
+        else { ++fail; append_log("[FAIL] " + name + ": " + QString::fromStdString(r.error)); }
     }
     append_log(QString("Apply all: %1 applied, %2 failed").arg(ok).arg(fail));
     if (ok > 0) emit patches_applied();

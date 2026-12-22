@@ -1,38 +1,34 @@
 #pragma once
 // undo_commands.h — QUndoCommand subclasses for all editable operations.
 
-#include "db_manager.h"
 #include "table_model.h"
 
 #include <QUndoCommand>
-#include <QString>
+#include <QVariant>
 #include <string>
 
 namespace cdclient_manager {
 
-// Undo/redo a single cell edit in a CDClient table.
+// Undo/redo a single cell edit in a CDClient table. Made after the edit was written, so
+// pushing it writes nothing.
 class EditCellCommand : public QUndoCommand {
 public:
-    EditCellCommand(DbManager& db,
-                    TableModel* model,
-                    const QModelIndex& index,
-                    const QString& old_value,
-                    const QString& new_value,
-                    QUndoCommand* parent = nullptr);
+    EditCellCommand(TableModel* model, std::string table, int64_t rowid, std::string column,
+                    QVariant old_value, QVariant new_value);
 
     void undo() override;
     void redo() override;
 
-    // Merge consecutive edits on the same cell.
-    bool mergeWith(const QUndoCommand* other) override;
-    int id() const override { return 1; }
-
 private:
-    DbManager& db_;
+    void write(const QVariant& value);
+
     TableModel* model_;
-    QPersistentModelIndex index_;
-    QString old_value_;
-    QString new_value_;
+    std::string table_;
+    int64_t rowid_;
+    std::string column_;
+    QVariant old_value_;  // invalid = NULL
+    QVariant new_value_;
+    bool written_ = true;
 };
 
 } // namespace cdclient_manager

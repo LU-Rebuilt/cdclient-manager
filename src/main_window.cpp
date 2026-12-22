@@ -105,24 +105,13 @@ void MainWindow::open_database(const std::string& path) {
 }
 
 void MainWindow::auto_register_fk_patches() {
-    DiagramData data = decode_sysdiagrams(db_);
-    if (!data.error.empty()) return;
-
     SchemaPatcher patcher(db_);
     patcher.init();
-    int registered = 0;
-    for (const auto& fk : data.fks) {
-        std::string sql = fk_patch_sql(fk, db_);
-        if (sql.empty()) continue;
-        patcher.register_patch(fk.fk_name,
-            "Auto-registered from sysdiagrams: " + fk.parent + " -> " + fk.child
-                + " on column '" + fk.column + "'", sql);
-        ++registered;
-    }
+    const int registered = register_fk_patches(db_, patcher);
     if (registered > 0) {
         patch_panel_->refresh();
         statusBar()->showMessage(
-            QString("Auto-registered %1 FK patches from sysdiagrams").arg(registered), 6000);
+            QString("%1 relations from the database diagram can be added").arg(registered), 6000);
     }
 }
 
@@ -139,6 +128,7 @@ void MainWindow::on_status_message(const QString& msg) {
 }
 
 void MainWindow::on_patches_applied() {
+    table_panel_->reload();
     table_panel_->refresh_table_list();
     diagram_panel_->reload();
 }

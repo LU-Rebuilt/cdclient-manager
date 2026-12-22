@@ -5,7 +5,7 @@
 // Compound Document in the sysdiagrams.definition column.  This decoder extracts:
 //
 //   - FkRelationship  — FK name, parent table (PK side), child table (FK side),
-//                       and the shared column name inferred from the schema.
+//                       and the columns, inferred from the schema.
 //   - TableLayout     — diagram X/Y position of each table box (in SSMS units,
 //                       ~1/100 mm), useful for laying out the diagram view.
 //
@@ -31,7 +31,8 @@ struct FkRelationship {
     std::string fk_name;     // e.g. "FK_BehaviorParameter_BehaviorTemplate"
     std::string parent;      // PK table  e.g. "BehaviorTemplate"
     std::string child;       // FK table  e.g. "BehaviorParameter"
-    std::string column;      // shared column name resolved from live schema
+    std::string column;         // in the child; empty if not known
+    std::string parent_column;  // the parent's column it refers to
 };
 
 struct TableLayout {
@@ -51,10 +52,14 @@ struct DiagramData {
 // the blob is malformed.
 DiagramData decode_sysdiagrams(DbManager& db);
 
-// Generate the SQL patch text for a single FK relationship.
-// Uses the SQLite "recreate table with FK" pattern since SQLite does not
-// support ALTER TABLE ADD CONSTRAINT.
-// Returns empty string if the column cannot be resolved.
+// The SQL that adds one relation, for SchemaPatcher (which adds the transaction). SQLite
+// cannot add a relation to a table, so the table is made again from its current definition.
+// Empty if the column is not known or the relation is already there.
 std::string fk_patch_sql(const FkRelationship& fk, DbManager& db);
+
+// Register the diagram's relations that are not in the database yet, with SQL that fits the
+// tables as they are now. Call it again after each applied patch. Returns how many.
+class SchemaPatcher;
+int register_fk_patches(DbManager& db, SchemaPatcher& patcher);
 
 } // namespace cdclient_manager

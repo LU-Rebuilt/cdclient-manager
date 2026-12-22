@@ -1,5 +1,7 @@
 #include "table_view_panel.h"
 
+#include <QAction>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -10,7 +12,7 @@ namespace cdclient_manager {
 TableViewPanel::TableViewPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
     : QWidget(parent), db_(db), undo_stack_(undo_stack) {
 
-    model_ = new TableModel(db_, this);
+    model_ = new TableModel(db_, undo_stack_, this);
     connect(model_, &TableModel::edit_error, this, &TableViewPanel::on_cell_edit_error);
 
     // Left: table list
@@ -31,6 +33,11 @@ TableViewPanel::TableViewPanel(DbManager& db, QUndoStack* undo_stack, QWidget* p
     table_view_->horizontalHeader()->setStretchLastSection(true);
     table_view_->setAlternatingRowColors(true);
     table_view_->setSortingEnabled(false); // sorting requires proxy model
+
+    auto* null_action = new QAction("Set to NULL", table_view_);
+    connect(null_action, &QAction::triggered, this, [this] { model_->set_null(table_view_->currentIndex()); });
+    table_view_->addAction(null_action);
+    table_view_->setContextMenuPolicy(Qt::ActionsContextMenu);
 
     row_count_label_ = new QLabel("No table loaded");
 
@@ -62,8 +69,10 @@ void TableViewPanel::refresh_table_list() {
 }
 
 void TableViewPanel::load_table(const std::string& table) {
-    undo_stack_->clear();
-    filter_edit_->clear();
+    {
+        const QSignalBlocker block(filter_edit_);
+        filter_edit_->clear();
+    }
     model_->load(table);
     row_count_label_->setText(
         QString("%1 rows").arg(model_->rowCount()));
@@ -81,8 +90,8 @@ void TableViewPanel::on_filter_changed(const QString& text) {
         auto cols = db_.column_names(model_->current_table());
         for (size_t i = 0; i < cols.size(); ++i) {
             if (i > 0) where += " OR ";
-            where += "CAST(" + cols[i] + " AS TEXT) LIKE '%" +
-                     text.toStdString() + "%'";
+            where += "CAST(" + DbManager::quoted(cols[i]) + " AS TEXT) LIKE '%" +
+                     QString(text).replace("'", "''").toStdString() + "%'";
         }
     }
     model_->load(model_->current_table(), where);

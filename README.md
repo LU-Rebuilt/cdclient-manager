@@ -6,11 +6,11 @@ Qt6-based CDClient database manager for LEGO Universe.
 
 ## Features
 
-- **Table Editor** — Browse and edit any CDClient table with full undo/redo
+- **Table Editor** — Browse and edit any CDClient table with full undo/redo; right-click a cell to set it to NULL
 - **Schema Patching** — Apply foreign key constraints and schema improvements from SQL scripts
 - **Schema Diagrams** — Decode and view sysdiagrams from the database
 - **Loot Editor** — Visual editors for loot tables, object loot, and vendor inventories
-- **Skill Editor** — Integrated behavior tree editor (ported from the standalone skill-editor)
+- **Skill Editor** — The behavior tree editor, built from the skill-editor repo
 - **Patch Log** — View history of applied schema patches
 
 ## Building

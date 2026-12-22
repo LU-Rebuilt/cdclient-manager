@@ -51,10 +51,12 @@ ObjectLootPanel::ObjectLootPanel(DbManager& db, QUndoStack* undo_stack, QWidget*
 
     lmi_spin_ = new QSpinBox;
     lmi_spin_->setRange(0, 99999);
+    lmi_spin_->setSpecialValueText("none");  // 0, stored as NULL
     lmi_spin_->setToolTip("LootMatrixIndex — what this object drops");
 
     currency_spin_ = new QSpinBox;
     currency_spin_->setRange(0, 99999);
+    currency_spin_->setSpecialValueText("none");
     currency_spin_->setToolTip("CurrencyIndex — currency drop table (DestructibleComponent only)");
 
     auto* open_lmi_btn = new QPushButton("Open in Loot Editor →");
@@ -131,9 +133,7 @@ void ObjectLootPanel::populate_object_list() {
     std::string sql = R"(
         SELECT cr.id AS lot, cr.component_id, 'Destructible' AS src,
             COALESCE(NULLIF(o.displayName,''), o.name, 'LOT '||CAST(cr.id AS TEXT)) AS nm,
-            CASE WHEN d.isnpc=1 THEN 'NPC'
-                 WHEN d.isSmashable=1 THEN 'Smashable'
-                 ELSE 'Enemy' END AS typ,
+            COALESCE(o.type, '') AS typ,
             COALESCE(d.LootMatrixIndex, 0) AS lmi,
             COALESCE(d.life, 0) AS life,
             COALESCE(d.faction, 0) AS faction
@@ -143,9 +143,9 @@ void ObjectLootPanel::populate_object_list() {
         WHERE cr.component_type=7
     )";
 
-    if (type_idx == 1) sql += " AND d.isnpc=0 AND d.isSmashable=0 ";
-    else if (type_idx == 2) sql += " AND d.isnpc=1 ";
-    else if (type_idx == 3) sql += " AND d.isSmashable=1 ";
+    if (type_idx == 1) sql += " AND o.type='Enemies' ";
+    else if (type_idx == 2) sql += " AND o.type IN ('NPC','UserGeneratedNPCs') ";
+    else if (type_idx == 3) sql += " AND o.type='Smashables' ";
     else if (type_idx == 4) sql = "SELECT 0,0,'','','',0,0,0 WHERE 0"; // handled separately
 
     if (type_idx != 4) {
@@ -210,16 +210,14 @@ void ObjectLootPanel::populate_drop_table(int lmi, int currency_index) {
     sqlite3_prepare_v2(db_.handle(), R"(
         SELECT DISTINCT lt.itemid,
             COALESCE(NULLIF(o.displayName,''), o.name, 'LOT '||CAST(lt.itemid AS TEXT)),
-            COALESCE(rt_min.rarity, 1) AS rarity,
+            ic.rarity AS rarity,
             lm.percent * 100.0 AS drop_pct,
             lt.MissionDrop
         FROM LootMatrix lm
         JOIN LootTable lt ON lt.LootTableIndex = lm.LootTableIndex
         LEFT JOIN Objects o ON o.id = lt.itemid
-        LEFT JOIN (
-            SELECT RarityTableIndex, MIN(rarity) AS rarity
-            FROM RarityTable GROUP BY RarityTableIndex
-        ) rt_min ON rt_min.RarityTableIndex = lm.RarityTableIndex
+        LEFT JOIN ComponentsRegistry cr ON cr.id = lt.itemid AND cr.component_type = 11
+        LEFT JOIN ItemComponent ic ON ic.id = cr.component_id
         WHERE lm.LootMatrixIndex = ?
         ORDER BY rarity, lt.itemid;
     )", -1, &stmt, nullptr);
@@ -242,10 +240,7 @@ void ObjectLootPanel::populate_drop_table(int lmi, int currency_index) {
         drop_table_->setItem(row, 1, new QTableWidgetItem(
             nm ? QString::fromUtf8(reinterpret_cast<const char*>(nm)) : ""));
 
-        static const char* rarity_names[] = {"", "Common", "Uncommon", "Rare", "Ultra-Rare"};
-        QString rarity_str = (rarity >= 1 && rarity <= 4)
-            ? QString("%1 (%2)").arg(rarity).arg(rarity_names[rarity])
-            : QString::number(rarity);
+        const QString rarity_str = rarity > 0 ? QString::number(rarity) : QString();
         drop_table_->setItem(row, 2, new QTableWidgetItem(rarity_str));
 
         auto* pct_item = new QTableWidgetItem;
@@ -270,35 +265,26 @@ void ObjectLootPanel::on_object_selected() {
     lmi_spin_->setValue(lmi);
     currency_spin_->setEnabled(current_source_table_ == "Destructible");
 
-    // Load full row to get currency index
-    int currency_idx = 0;
-    if (current_source_table_ == "Destructible") {
-        sqlite3_stmt* stmt = nullptr;
-        sqlite3_prepare_v2(db_.handle(),
-            "SELECT COALESCE(LootMatrixIndex,0), COALESCE(CurrencyIndex,0) "
-            "FROM DestructibleComponent WHERE id=?;", -1, &stmt, nullptr);
-        sqlite3_bind_int(stmt, 1, current_component_id_);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            lmi = sqlite3_column_int(stmt, 0);
-            currency_idx = sqlite3_column_int(stmt, 1);
-            lmi_spin_->setValue(lmi);
-        }
-        sqlite3_finalize(stmt);
-    } else {
-        sqlite3_stmt* stmt = nullptr;
-        sqlite3_prepare_v2(db_.handle(),
-            "SELECT COALESCE(LootMatrixIndex,0) FROM PackageComponent WHERE id=?;",
-            -1, &stmt, nullptr);
-        sqlite3_bind_int(stmt, 1, current_component_id_);
-        if (sqlite3_step(stmt) == SQLITE_ROW)
-            lmi = sqlite3_column_int(stmt, 0), lmi_spin_->setValue(lmi);
-        sqlite3_finalize(stmt);
-    }
+    int currency_idx = 0, users = 0;
+    const bool destructible = current_source_table_ == "Destructible";
+    db_.query(destructible
+            ? "SELECT COALESCE(LootMatrixIndex,0), COALESCE(CurrencyIndex,0) FROM DestructibleComponent WHERE id=?;"
+            : "SELECT COALESCE(LootMatrixIndex,0), 0 FROM PackageComponent WHERE id=?;",
+        [&](sqlite3_stmt* s) {
+            lmi = sqlite3_column_int(s, 0);
+            currency_idx = sqlite3_column_int(s, 1);
+        }, {current_component_id_});
+    db_.query("SELECT COUNT(*) FROM ComponentsRegistry WHERE component_type=? AND component_id=?;",
+        [&](sqlite3_stmt* s) { users = sqlite3_column_int(s, 0); }, {destructible ? 7 : 53, current_component_id_});
+    lmi_spin_->setValue(lmi);
+    loaded_lmi_ = lmi;
+    loaded_currency_ = currency_idx;
     currency_spin_->setValue(currency_idx);
     loading_ = false;
 
     detail_label_->setText(
-        QString("%1  (LOT %2)").arg(sel->text(0)).arg(sel->text(1)));
+        QString("%1  (LOT %2)").arg(sel->text(0), sel->text(1)) +
+        (users > 1 ? QString("\nShared: a change here changes %1 objects").arg(users) : QString()));
     populate_drop_table(lmi, currency_idx);
 }
 
@@ -307,23 +293,21 @@ void ObjectLootPanel::on_assign_lmi() {
     int new_lmi = lmi_spin_->value();
     int new_ci  = currency_spin_->value();
 
-    sqlite3_stmt* stmt = nullptr;
-    if (current_source_table_ == "Destructible") {
-        sqlite3_prepare_v2(db_.handle(),
-            "UPDATE DestructibleComponent SET LootMatrixIndex=?, CurrencyIndex=? WHERE id=?;",
-            -1, &stmt, nullptr);
-        sqlite3_bind_int(stmt, 1, new_lmi);
-        sqlite3_bind_int(stmt, 2, new_ci);
-        sqlite3_bind_int(stmt, 3, current_component_id_);
-    } else {
-        sqlite3_prepare_v2(db_.handle(),
-            "UPDATE PackageComponent SET LootMatrixIndex=? WHERE id=?;",
-            -1, &stmt, nullptr);
-        sqlite3_bind_int(stmt, 1, new_lmi);
-        sqlite3_bind_int(stmt, 2, current_component_id_);
+    // Only what was changed. "none" is NULL, as in the game's data.
+    const std::string table = current_source_table_ == "Destructible" ? "DestructibleComponent" : "PackageComponent";
+    auto save = [&](const char* column, int value, int& loaded) {
+        if (value == loaded) return;
+        db_.run("UPDATE " + table + " SET " + column + "=? WHERE id=?;",
+                {value > 0 ? QVariant(value) : QVariant(), current_component_id_});
+        loaded = value;
+    };
+    try {
+        save("LootMatrixIndex", new_lmi, loaded_lmi_);
+        if (table == "DestructibleComponent") save("CurrencyIndex", new_ci, loaded_currency_);
+    } catch (const DbError& e) {
+        QMessageBox::warning(this, "Not Saved", QString::fromUtf8(e.what()));
+        return;
     }
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
 
     // Update list item
     auto items = object_list_->selectedItems();

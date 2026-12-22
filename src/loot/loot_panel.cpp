@@ -7,6 +7,7 @@
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QCheckBox>
+#include <QTimer>
 #include <sqlite3.h>
 #include <sstream>
 
@@ -23,6 +24,14 @@ static void set_item(QTableWidget* t, int row, int col, const QString& text,
 
 static void set_item_ro(QTableWidget* t, int row, int col, const QString& text) {
     set_item(t, row, col, text, Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+}
+
+// The rowid of the database row that a table row shows; kept on its first cell. The tables have
+// no key of their own.
+static void set_rowid(QTableWidget* t, int row, qlonglong rowid) { t->item(row, 0)->setData(Qt::UserRole, rowid); }
+static QVariant rowid_of(QTableWidget* t, int row) {
+    const auto* item = row >= 0 ? t->item(row, 0) : nullptr;
+    return item ? item->data(Qt::UserRole) : QVariant();
 }
 
 // ---- constructor -----------------------------------------------------------
@@ -129,6 +138,8 @@ LootPanel::LootPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
     rarity_table_->setHorizontalHeaderLabels({"id", "randmax (cumulative)", "rarity"});
     rarity_table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     rarity_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    connect(rarity_table_, &QTableWidget::cellChanged,
+            this, &LootPanel::on_rarity_cell_changed);
 
     auto* rarity_widget = new QWidget;
     auto* rarity_layout = new QVBoxLayout(rarity_widget);
@@ -158,27 +169,22 @@ LootPanel::LootPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
 QString LootPanel::object_name(int lot) {
     if (!db_.is_open()) return {};
     QString result;
-    db_.query(
-        "SELECT COALESCE(NULLIF(displayName,''),name,'LOT '||CAST(id AS TEXT)) "
-        "FROM Objects WHERE id=?;",  // can't bind with our simple helper — use inline
+    db_.query("SELECT COALESCE(NULLIF(displayName,''),NULLIF(name,'')) FROM Objects WHERE id=?;",
         [&](sqlite3_stmt* s) {
             auto* v = sqlite3_column_text(s, 0);
             if (v) result = QString::fromUtf8(reinterpret_cast<const char*>(v));
-        });
-    // Fallback: inline query with bound param
-    if (result.isEmpty()) {
-        sqlite3_stmt* stmt = nullptr;
-        sqlite3_prepare_v2(db_.handle(),
-            "SELECT COALESCE(NULLIF(displayName,''),NULLIF(name,''),'LOT '||CAST(id AS TEXT)) "
-            "FROM Objects WHERE id=?;", -1, &stmt, nullptr);
-        sqlite3_bind_int(stmt, 1, lot);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            auto* v = sqlite3_column_text(stmt, 0);
-            if (v) result = QString::fromUtf8(reinterpret_cast<const char*>(v));
-        }
-        sqlite3_finalize(stmt);
-    }
+        }, {lot});
     return result.isEmpty() ? QString("LOT %1").arg(lot) : result;
+}
+
+bool LootPanel::change(const std::string& sql, const std::vector<QVariant>& values) {
+    try {
+        if (db_.run(sql, values) > 0) return true;
+        QMessageBox::warning(this, "Not Saved", "The row is no longer in the database.");
+    } catch (const DbError& e) {
+        QMessageBox::warning(this, "Not Saved", QString::fromUtf8(e.what()));
+    }
+    return false;
 }
 
 // ---- reload ----------------------------------------------------------------
@@ -199,8 +205,7 @@ void LootPanel::reload() {
 void LootPanel::populate_matrix_list() {
     matrix_list_->clear();
 
-    // For each LootMatrixIndex, find what uses it (vendor/destructible/package)
-    // and whether inNpcEditor is set.
+    // For each LootMatrixIndex, find what uses it and whether inNpcEditor is set.
     struct MatrixEntry {
         int index;
         bool npc_editor;
@@ -208,21 +213,32 @@ void LootPanel::populate_matrix_list() {
     };
     std::vector<MatrixEntry> entries;
 
+    // The same component id means different components for different component types.
     db_.query(R"(
-        SELECT lmi.LootMatrixIndex, lmi.inNpcEditor,
-            GROUP_CONCAT(
-                COALESCE(NULLIF(o.displayName,''), o.name, 'LOT '||CAST(o.id AS TEXT))
-            , ', ') AS used_by
+        WITH component(LootMatrixIndex, id, type, kind) AS (
+            SELECT LootMatrixIndex, id, 16, 'Vendor' FROM VendorComponent
+            UNION ALL
+            SELECT LootMatrixIndex, id, 7, 'Destructible' FROM DestructibleComponent
+            UNION ALL
+            SELECT LootMatrixIndex, id, 53, 'Package' FROM PackageComponent
+        ), usage(LootMatrixIndex, name) AS (
+            SELECT c.LootMatrixIndex,
+                   COALESCE(NULLIF(o.displayName,''), NULLIF(o.name,''), 'LOT '||cr.id,
+                            c.kind||'Component '||c.id||' (no object)')
+            FROM component c
+            LEFT JOIN ComponentsRegistry cr ON cr.component_id = c.id AND cr.component_type = c.type
+            LEFT JOIN Objects o ON o.id = cr.id
+            UNION ALL
+            SELECT LootMatrixIndex, 'SmashableComponent '||id FROM SmashableComponent
+            UNION ALL
+            SELECT LootMatrixIndex, 'Activity '||objectTemplate||COALESCE(' ('||NULLIF(description,'')||')','')
+            FROM ActivityRewards
+            UNION ALL
+            SELECT lootMatrixID, 'Smash chain '||chainIndex||' level '||chainLevel FROM SmashableChain
+        )
+        SELECT lmi.LootMatrixIndex, lmi.inNpcEditor, GROUP_CONCAT(u.name, ', ')
         FROM LootMatrixIndex lmi
-        LEFT JOIN (
-            SELECT LootMatrixIndex, id FROM VendorComponent
-            UNION ALL
-            SELECT LootMatrixIndex, id FROM DestructibleComponent WHERE LootMatrixIndex > 0
-            UNION ALL
-            SELECT LootMatrixIndex, id FROM PackageComponent
-        ) usage ON usage.LootMatrixIndex = lmi.LootMatrixIndex
-        LEFT JOIN ComponentsRegistry cr ON cr.component_id = usage.id
-        LEFT JOIN Objects o ON o.id = cr.id
+        LEFT JOIN (SELECT DISTINCT LootMatrixIndex, name FROM usage) u ON u.LootMatrixIndex = lmi.LootMatrixIndex
         GROUP BY lmi.LootMatrixIndex
         ORDER BY lmi.LootMatrixIndex;
     )", [&](sqlite3_stmt* s) {
@@ -250,17 +266,10 @@ void LootPanel::populate_matrix_rows(int lmi) {
     matrix_table_->setRowCount(0);
     matrix_label_->setText(QString("LootMatrix  %1").arg(lmi));
 
-    db_.query(
-        "SELECT LootTableIndex, RarityTableIndex, percent, minToDrop, maxToDrop, flagID "
-        "FROM LootMatrix WHERE LootMatrixIndex=? ORDER BY LootTableIndex;",
-        // bind via sqlite3 directly
-        [](sqlite3_stmt*){});
-
-    // Use bound query
     sqlite3_stmt* stmt = nullptr;
     sqlite3_prepare_v2(db_.handle(),
         "SELECT LootTableIndex, RarityTableIndex, percent, minToDrop, maxToDrop, "
-        "COALESCE(flagID,0) FROM LootMatrix WHERE LootMatrixIndex=? ORDER BY LootTableIndex;",
+        "COALESCE(flagID,0), rowid FROM LootMatrix WHERE LootMatrixIndex=? ORDER BY LootTableIndex;",
         -1, &stmt, nullptr);
     sqlite3_bind_int(stmt, 1, lmi);
     while (sqlite3_step(stmt) == SQLITE_ROW) {
@@ -272,6 +281,7 @@ void LootPanel::populate_matrix_rows(int lmi) {
         set_item(matrix_table_, row, 3, QString::number(sqlite3_column_int(stmt, 3)));
         set_item(matrix_table_, row, 4, QString::number(sqlite3_column_int(stmt, 4)));
         set_item(matrix_table_, row, 5, QString::number(sqlite3_column_int(stmt, 5)));
+        set_rowid(matrix_table_, row, sqlite3_column_int64(stmt, 6));
     }
     sqlite3_finalize(stmt);
     loading_ = false;
@@ -284,7 +294,7 @@ void LootPanel::populate_loot_table(int lti) {
 
     sqlite3_stmt* stmt = nullptr;
     sqlite3_prepare_v2(db_.handle(),
-        "SELECT lt.itemid, lt.sortPriority, lt.MissionDrop "
+        "SELECT lt.itemid, lt.sortPriority, lt.MissionDrop, lt.rowid "
         "FROM LootTable lt WHERE lt.LootTableIndex=? ORDER BY lt.sortPriority, lt.itemid;",
         -1, &stmt, nullptr);
     sqlite3_bind_int(stmt, 1, lti);
@@ -298,6 +308,7 @@ void LootPanel::populate_loot_table(int lti) {
         set_item_ro(loot_table_, row, 1, object_name(lot));
         set_item(loot_table_, row, 2, QString::number(sp));
         set_item(loot_table_, row, 3, QString::number(md));
+        set_rowid(loot_table_, row, sqlite3_column_int64(stmt, 3));
     }
     sqlite3_finalize(stmt);
     loading_ = false;
@@ -306,11 +317,11 @@ void LootPanel::populate_loot_table(int lti) {
 void LootPanel::populate_rarity_table(int rti) {
     loading_ = true;
     rarity_table_->setRowCount(0);
-    rarity_label_->setText(QString("RarityTable  %1  (rarity 1=common…4=ultra-rare)").arg(rti));
+    rarity_label_->setText(QString("RarityTable  %1  (rarity 1 is the most common)").arg(rti));
 
     sqlite3_stmt* stmt = nullptr;
     sqlite3_prepare_v2(db_.handle(),
-        "SELECT id, randmax, rarity FROM RarityTable "
+        "SELECT id, randmax, rarity, rowid FROM RarityTable "
         "WHERE RarityTableIndex=? ORDER BY randmax;",
         -1, &stmt, nullptr);
     sqlite3_bind_int(stmt, 1, rti);
@@ -319,6 +330,7 @@ void LootPanel::populate_rarity_table(int rti) {
         rarity_table_->insertRow(row);
         set_item_ro(rarity_table_, row, 0, QString::number(sqlite3_column_int(stmt, 0)));
         set_item(rarity_table_, row, 1, QString::number(sqlite3_column_double(stmt, 1)));
+        set_rowid(rarity_table_, row, sqlite3_column_int64(stmt, 3));
         set_item_ro(rarity_table_, row, 2, QString::number(sqlite3_column_int(stmt, 2)));
     }
     sqlite3_finalize(stmt);
@@ -360,75 +372,64 @@ void LootPanel::on_matrix_row_selected() {
     }
 }
 
+// The number typed in a cell, or nothing if it is not one.
+static QVariant typed_number(const QTableWidgetItem* item, bool real) {
+    bool ok = false;
+    const QString text = item->text().trimmed();
+    const QVariant value = real ? QVariant(text.toDouble(&ok)) : QVariant(text.toInt(&ok));
+    return ok ? value : QVariant();
+}
+
 void LootPanel::on_matrix_cell_changed(int row, int col) {
     if (loading_ || current_matrix_index_ < 0) return;
-    auto* lti_item = matrix_table_->item(row, 0);
-    if (!lti_item) return;
-    int lti = lti_item->text().toInt();
-
     static const char* cols[] = {"LootTableIndex","RarityTableIndex","percent",
                                   "minToDrop","maxToDrop","flagID"};
-    auto* item = matrix_table_->item(row, col);
-    if (!item) return;
-    QString val = item->text();
+    const QVariant value = typed_number(matrix_table_->item(row, col), col == 2);
+    const bool saved = value.isValid() &&
+        change(std::string("UPDATE LootMatrix SET ") + cols[col] + " = ? WHERE rowid = ?;",
+               {value, rowid_of(matrix_table_, row)});
+    if (!saved) {
+        // Show what is stored. Later, because the table is still finishing the edit.
+        QTimer::singleShot(0, this, [this] { populate_matrix_rows(current_matrix_index_); });
+        return;
+    }
+    emit status_message(QString("LootMatrix %1: %2 = %3")
+        .arg(current_matrix_index_).arg(cols[col], value.toString()));
 
-    // We need to identify the row uniquely — use LootTableIndex + LootMatrixIndex
-    // (there can be only one LTI per LMI per the schema's intent, but use id for safety)
-    // Actually there's no id in LootMatrix in older versions, use LTI+LMI as key
-    std::string sql = std::string("UPDATE LootMatrix SET ") + cols[col]
-        + " = ? WHERE LootMatrixIndex = ? AND LootTableIndex = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    sqlite3_prepare_v2(db_.handle(), sql.c_str(), -1, &stmt, nullptr);
-    if (col == 2) sqlite3_bind_double(stmt, 1, val.toDouble());
-    else          sqlite3_bind_int(stmt, 1, val.toInt());
-    sqlite3_bind_int(stmt, 2, current_matrix_index_);
-    sqlite3_bind_int(stmt, 3, lti);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    // Other tables to show
+    if (col == 0 || col == 1) QTimer::singleShot(0, this, &LootPanel::on_matrix_row_selected);
+}
 
-    emit status_message(QString("Updated LootMatrix %1 row LTI=%2 %3=%4")
-        .arg(current_matrix_index_).arg(lti).arg(cols[col]).arg(val));
+void LootPanel::on_loot_cell_changed(int row, int col) {
+    if (loading_ || current_loot_table_index_ < 0 || col == 1) return;  // 1: the name
+    static const char* cols[] = {"itemid","","sortPriority","MissionDrop"};
+    const QVariant value = typed_number(loot_table_->item(row, col), false);
+    const bool saved = value.isValid() &&
+        change(std::string("UPDATE LootTable SET ") + cols[col] + " = ? WHERE rowid = ?;",
+               {value, rowid_of(loot_table_, row)});
+    if (!saved) {
+        QTimer::singleShot(0, this, [this] { populate_loot_table(current_loot_table_index_); });
+        return;
+    }
+    emit status_message(QString("LootTable %1: %2 = %3")
+        .arg(current_loot_table_index_).arg(cols[col], value.toString()));
 
-    // If LTI or RTI changed, reload detail panels
-    if (col == 0 || col == 1) {
+    if (col == 0) {
         loading_ = true;
-        current_loot_table_index_ = -1;
-        current_rarity_table_index_ = -1;
+        if (auto* name_item = loot_table_->item(row, 1)) name_item->setText(object_name(value.toInt()));
         loading_ = false;
     }
 }
 
-void LootPanel::on_loot_cell_changed(int row, int col) {
-    if (loading_ || current_loot_table_index_ < 0) return;
-    auto* lot_item = loot_table_->item(row, 0);
-    if (!lot_item) return;
-    int lot = lot_item->text().toInt();
-    auto* item = loot_table_->item(row, col);
-    if (!item) return;
-
-    static const char* cols[] = {"itemid","","sortPriority","MissionDrop"};
-    if (col == 1) return; // name column is read-only
-    std::string sql = std::string("UPDATE LootTable SET ") + cols[col]
-        + " = ? WHERE LootTableIndex = ? AND itemid = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    sqlite3_prepare_v2(db_.handle(), sql.c_str(), -1, &stmt, nullptr);
-    sqlite3_bind_int(stmt, 1, item->text().toInt());
-    sqlite3_bind_int(stmt, 2, current_loot_table_index_);
-    sqlite3_bind_int(stmt, 3, lot);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
-
-    emit status_message(QString("Updated LootTable %1 item LOT=%2")
-        .arg(current_loot_table_index_).arg(lot));
-
-    // If LOT changed, refresh name
-    if (col == 0) {
-        loading_ = true;
-        int new_lot = item->text().toInt();
-        auto* name_item = loot_table_->item(row, 1);
-        if (name_item) name_item->setText(object_name(new_lot));
-        loading_ = false;
+void LootPanel::on_rarity_cell_changed(int row, int col) {
+    if (loading_ || current_rarity_table_index_ < 0 || col != 1) return;
+    const QVariant value = typed_number(rarity_table_->item(row, col), true);
+    if (value.isValid() && change("UPDATE RarityTable SET randmax = ? WHERE rowid = ?;",
+                                  {value, rowid_of(rarity_table_, row)})) {
+        emit status_message(QString("RarityTable %1: randmax = %2").arg(current_rarity_table_index_).arg(value.toString()));
+        return;
     }
+    QTimer::singleShot(0, this, [this] { populate_rarity_table(current_rarity_table_index_); });
 }
 
 void LootPanel::on_add_matrix() {
@@ -441,19 +442,15 @@ void LootPanel::on_add_matrix() {
     int idx = QInputDialog::getInt(this, "New LootMatrix",
         "LootMatrixIndex:", next_id, 1, 99999, 1, &ok);
     if (!ok) return;
-    try {
-        sqlite3_stmt* stmt = nullptr;
-        sqlite3_prepare_v2(db_.handle(),
-            "INSERT INTO LootMatrixIndex (LootMatrixIndex, inNpcEditor) VALUES (?,0);",
-            -1, &stmt, nullptr);
-        sqlite3_bind_int(stmt, 1, idx);
-        sqlite3_step(stmt);
-        sqlite3_finalize(stmt);
-        populate_matrix_list();
-        emit status_message(QString("Created LootMatrixIndex %1").arg(idx));
-    } catch (const DbError& e) {
-        QMessageBox::warning(this, "Error", e.what());
+    bool exists = false;
+    db_.query("SELECT 1 FROM LootMatrixIndex WHERE LootMatrixIndex=?;", [&](sqlite3_stmt*) { exists = true; }, {idx});
+    if (exists) {
+        QMessageBox::warning(this, "Not Saved", QString("LootMatrixIndex %1 already exists.").arg(idx));
+        return;
     }
+    if (!change("INSERT INTO LootMatrixIndex (LootMatrixIndex, inNpcEditor) VALUES (?,0);", {idx})) return;
+    populate_matrix_list();
+    emit status_message(QString("Created LootMatrixIndex %1").arg(idx));
 }
 
 void LootPanel::on_remove_matrix() {
@@ -463,24 +460,21 @@ void LootPanel::on_remove_matrix() {
             .arg(current_matrix_index_));
     if (ans != QMessageBox::Yes) return;
     try {
-        sqlite3_stmt* stmt = nullptr;
-        sqlite3_prepare_v2(db_.handle(),
-            "DELETE FROM LootMatrix WHERE LootMatrixIndex=?;", -1, &stmt, nullptr);
-        sqlite3_bind_int(stmt, 1, current_matrix_index_);
-        sqlite3_step(stmt); sqlite3_finalize(stmt);
-        sqlite3_prepare_v2(db_.handle(),
-            "DELETE FROM LootMatrixIndex WHERE LootMatrixIndex=?;", -1, &stmt, nullptr);
-        sqlite3_bind_int(stmt, 1, current_matrix_index_);
-        sqlite3_step(stmt); sqlite3_finalize(stmt);
-        current_matrix_index_ = -1;
-        matrix_table_->setRowCount(0);
-        loot_table_->setRowCount(0);
-        rarity_table_->setRowCount(0);
-        populate_matrix_list();
-        emit status_message("LootMatrix deleted");
+        db_.begin();
+        db_.run("DELETE FROM LootMatrix WHERE LootMatrixIndex=?;", {current_matrix_index_});
+        db_.run("DELETE FROM LootMatrixIndex WHERE LootMatrixIndex=?;", {current_matrix_index_});
+        db_.commit();
     } catch (const DbError& e) {
-        QMessageBox::warning(this, "Error", e.what());
+        if (!sqlite3_get_autocommit(db_.handle())) db_.rollback();
+        QMessageBox::warning(this, "Not Saved", QString::fromUtf8(e.what()));
+        return;
     }
+    current_matrix_index_ = -1;
+    matrix_table_->setRowCount(0);
+    loot_table_->setRowCount(0);
+    rarity_table_->setRowCount(0);
+    populate_matrix_list();
+    emit status_message("LootMatrix deleted");
 }
 
 void LootPanel::on_add_matrix_row() {
@@ -493,16 +487,9 @@ void LootPanel::on_add_matrix_row() {
         "RarityTableIndex:", 1, 1, 99999, 1, &ok);
     if (!ok) return;
 
-    sqlite3_stmt* stmt = nullptr;
-    sqlite3_prepare_v2(db_.handle(),
-        "INSERT INTO LootMatrix (LootMatrixIndex,LootTableIndex,RarityTableIndex,"
-        "percent,minToDrop,maxToDrop,id,flagID) VALUES (?,?,?,1.0,1,1,0,0);",
-        -1, &stmt, nullptr);
-    sqlite3_bind_int(stmt, 1, current_matrix_index_);
-    sqlite3_bind_int(stmt, 2, lti);
-    sqlite3_bind_int(stmt, 3, rti);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    if (!change("INSERT INTO LootMatrix (LootMatrixIndex,LootTableIndex,RarityTableIndex,"
+                "percent,minToDrop,maxToDrop,id,flagID) VALUES (?,?,?,1.0,1,1,0,0);",
+                {current_matrix_index_, lti, rti})) return;
     populate_matrix_rows(current_matrix_index_);
     emit status_message(QString("Added LootMatrix row LTI=%1 RTI=%2").arg(lti).arg(rti));
 }
@@ -513,14 +500,7 @@ void LootPanel::on_remove_matrix_row() {
     auto* lti_item = matrix_table_->item(row, 0);
     if (!lti_item) return;
     int lti = lti_item->text().toInt();
-    sqlite3_stmt* stmt = nullptr;
-    sqlite3_prepare_v2(db_.handle(),
-        "DELETE FROM LootMatrix WHERE LootMatrixIndex=? AND LootTableIndex=?;",
-        -1, &stmt, nullptr);
-    sqlite3_bind_int(stmt, 1, current_matrix_index_);
-    sqlite3_bind_int(stmt, 2, lti);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    if (!change("DELETE FROM LootMatrix WHERE rowid=?;", {rowid_of(matrix_table_, row)})) return;
     populate_matrix_rows(current_matrix_index_);
     emit status_message(QString("Removed LootMatrix row LTI=%1").arg(lti));
 }
@@ -531,15 +511,8 @@ void LootPanel::on_add_loot_item() {
     int lot = QInputDialog::getInt(this, "Add Item to LootTable",
         "Item LOT:", 0, 0, 999999, 1, &ok);
     if (!ok) return;
-    sqlite3_stmt* stmt = nullptr;
-    sqlite3_prepare_v2(db_.handle(),
-        "INSERT INTO LootTable (itemid,LootTableIndex,id,MissionDrop,sortPriority) "
-        "VALUES (?,?,0,0,0);",
-        -1, &stmt, nullptr);
-    sqlite3_bind_int(stmt, 1, lot);
-    sqlite3_bind_int(stmt, 2, current_loot_table_index_);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    if (!change("INSERT INTO LootTable (itemid,LootTableIndex,id,MissionDrop,sortPriority) "
+                "VALUES (?,?,0,0,0);", {lot, current_loot_table_index_})) return;
     populate_loot_table(current_loot_table_index_);
     emit status_message(QString("Added LOT %1 to LootTable %2").arg(lot).arg(current_loot_table_index_));
 }
@@ -550,14 +523,7 @@ void LootPanel::on_remove_loot_item() {
     auto* lot_item = loot_table_->item(row, 0);
     if (!lot_item) return;
     int lot = lot_item->text().toInt();
-    sqlite3_stmt* stmt = nullptr;
-    sqlite3_prepare_v2(db_.handle(),
-        "DELETE FROM LootTable WHERE LootTableIndex=? AND itemid=?;",
-        -1, &stmt, nullptr);
-    sqlite3_bind_int(stmt, 1, current_loot_table_index_);
-    sqlite3_bind_int(stmt, 2, lot);
-    sqlite3_step(stmt);
-    sqlite3_finalize(stmt);
+    if (!change("DELETE FROM LootTable WHERE rowid=?;", {rowid_of(loot_table_, row)})) return;
     populate_loot_table(current_loot_table_index_);
     emit status_message(QString("Removed LOT %1 from LootTable %2").arg(lot).arg(current_loot_table_index_));
 }

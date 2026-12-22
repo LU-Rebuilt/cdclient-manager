@@ -56,6 +56,7 @@ private:
     QTableWidget* drop_table_;  // full flattened drop table with rarity %
 
     int current_component_id_ = -1;
+    int loaded_lmi_ = 0, loaded_currency_ = 0;  // as stored; 0 = none
     QString current_source_table_; // "DestructibleComponent" or "PackageComponent"
     bool loading_ = false;
 };

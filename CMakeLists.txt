@@ -20,6 +20,15 @@ FetchContent_Declare(nlohmann_json
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
+# The skill editor's sources, without its own build (SOURCE_SUBDIR names no folder with one)
+FetchContent_Declare(skill_editor
+    GIT_REPOSITORY https://github.com/LU-Rebuilt/skill-editor.git
+    GIT_TAG main
+    SOURCE_SUBDIR sources-only
+)
+FetchContent_MakeAvailable(skill_editor)
+set(SKILL_EDITOR ${skill_editor_SOURCE_DIR}/src)
+
 find_package(Qt6 REQUIRED COMPONENTS Widgets Sql)
 
 # SQLite3 — try system, fall back to FetchContent
@@ -37,7 +46,7 @@ if(NOT SQLite3_FOUND)
 endif()
 
 # Embed behavior_schema.json as a C byte array
-file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/skill_editor/behavior_schema.json SCHEMA_HEX HEX)
+file(READ ${SKILL_EDITOR}/behavior_schema.json SCHEMA_HEX HEX)
 string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," SCHEMA_BYTES "${SCHEMA_HEX}")
 string(LENGTH "${SCHEMA_HEX}" SCHEMA_HEX_LEN)
 math(EXPR SCHEMA_BYTE_LEN "${SCHEMA_HEX_LEN} / 2")
@@ -70,17 +79,17 @@ add_executable(cdclient_manager
     src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
     src/loot/object_loot_panel.cpp              src/loot/object_loot_panel.h
     src/loot/loot_manager_panel.cpp             src/loot/loot_manager_panel.h
-    # Skill editor (ported from skill-editor repo)
+    # Skill editor
     src/skill_editor/skill_editor_panel.cpp     src/skill_editor/skill_editor_panel.h
-    src/skill_editor/main_window.cpp            src/skill_editor/main_window.h
-    src/skill_editor/behavior_model.cpp         src/skill_editor/behavior_model.h
-    src/skill_editor/db_source.cpp              src/skill_editor/db_source.h
-    src/skill_editor/node_editor.cpp            src/skill_editor/node_editor.h
-    src/skill_editor/object_skills_panel.cpp    src/skill_editor/object_skills_panel.h
-    src/skill_editor/param_delegate.cpp         src/skill_editor/param_delegate.h
-    src/skill_editor/tree_scene.cpp             src/skill_editor/tree_scene.h
-    src/skill_editor/undo_commands.cpp          src/skill_editor/undo_commands.h
-    src/skill_editor/zoomable_view.h
+    ${SKILL_EDITOR}/main_window.cpp            ${SKILL_EDITOR}/main_window.h
+    ${SKILL_EDITOR}/behavior_model.cpp         ${SKILL_EDITOR}/behavior_model.h
+    ${SKILL_EDITOR}/db_source.cpp              ${SKILL_EDITOR}/db_source.h
+    ${SKILL_EDITOR}/node_editor.cpp            ${SKILL_EDITOR}/node_editor.h
+    ${SKILL_EDITOR}/object_skills_panel.cpp    ${SKILL_EDITOR}/object_skills_panel.h
+    ${SKILL_EDITOR}/param_delegate.cpp         ${SKILL_EDITOR}/param_delegate.h
+    ${SKILL_EDITOR}/tree_scene.cpp             ${SKILL_EDITOR}/tree_scene.h
+    ${SKILL_EDITOR}/undo_commands.cpp          ${SKILL_EDITOR}/undo_commands.h
+    ${SKILL_EDITOR}/zoomable_view.h
 )
 target_link_libraries(cdclient_manager PRIVATE
     qt_common
@@ -95,11 +104,32 @@ target_include_directories(cdclient_manager PRIVATE
     src/panels
     src/loot
     src/skill_editor
+    ${SKILL_EDITOR}
+    ${skill_editor_SOURCE_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}   # for embedded_schema.h
 )
 
 add_custom_command(TARGET cdclient_manager POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/skill_editor/behavior_schema.json
+        ${SKILL_EDITOR}/behavior_schema.json
         $<TARGET_FILE_DIR:cdclient_manager>/behavior_schema.json
 )
+
+# Tests (off where this is a dependency)
+if(PROJECT_IS_TOP_LEVEL)
+    enable_testing()
+    add_executable(cdclient_manager_tests
+        tests/cdclient_manager_tests.cpp
+        src/core/db_manager.cpp
+        src/core/schema_patcher.cpp
+        src/core/sysdiagrams_decoder.cpp
+        src/core/table_model.cpp                    src/core/table_model.h
+        src/core/undo_commands.cpp
+        src/loot/loot_panel.cpp                     src/loot/loot_panel.h
+        src/loot/object_loot_panel.cpp              src/loot/object_loot_panel.h
+        src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
+    )
+    target_include_directories(cdclient_manager_tests PRIVATE src src/core)
+    target_link_libraries(cdclient_manager_tests PRIVATE Qt6::Widgets SQLite3::SQLite3)
+    add_test(NAME cdclient_manager_tests COMMAND cdclient_manager_tests)
+endif()

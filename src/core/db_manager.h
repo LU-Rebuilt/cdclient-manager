@@ -1,6 +1,7 @@
 #pragma once
 // db_manager.h — Owns the SQLite connection and provides raw query helpers.
 
+#include <QVariant>
 #include <sqlite3.h>
 #include <string>
 #include <vector>
@@ -31,9 +32,14 @@ public:
     // Execute a statement that returns no rows.  Throws DbError on failure.
     void exec(const std::string& sql);
 
+    // Run one statement with its `?` parameters; an invalid QVariant is NULL. Returns the
+    // number of rows it changed. Throws DbError on failure.
+    int run(const std::string& sql, const std::vector<QVariant>& values);
+
     // Call row_cb(stmt) for each result row; returns number of rows visited.
     int query(const std::string& sql,
-              std::function<void(sqlite3_stmt*)> row_cb);
+              std::function<void(sqlite3_stmt*)> row_cb,
+              const std::vector<QVariant>& values = {});
 
     // List all user tables in the database.
     std::vector<std::string> table_names();
@@ -45,6 +51,9 @@ public:
     void begin();
     void commit();
     void rollback();
+
+    // "name", safe to put in a statement.
+    static std::string quoted(const std::string& name);
 
 private:
     sqlite3* db_ = nullptr;

@@ -32,6 +32,7 @@ public:
 
     // Switch to a specific table.
     void load_table(const std::string& table);
+    void reload() { model_->reload(); }
 
 signals:
     void status_message(const QString& msg);
