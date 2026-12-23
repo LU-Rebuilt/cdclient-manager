@@ -639,8 +639,13 @@ static void test_client_files() {
     }
     const QString res = at.filePath("Res");
     CHECK(is_res_folder(res) && !is_res_folder(dir.path()));
-    CHECK(client_file(res, "mesh\\\\env\\\\a.nif").endsWith("A.nif"));
-    CHECK(client_file(res, "..\\..\\textures\\UI\\B.dds").endsWith("b.dds"));
+    // Where file names ignore case, it may come back as it was asked for.
+    auto finds = [&](const char* path, const char* file) {
+        const QString found = client_file(res, path);
+        return QFileInfo(found).isFile() && found.endsWith(file, Qt::CaseInsensitive);
+    };
+    CHECK(finds("mesh\\\\env\\\\a.nif", "A.nif"));
+    CHECK(finds("..\\..\\textures\\UI\\B.dds", "b.dds"));
     CHECK(client_file(res, "mesh\\env").isEmpty() && client_file(res, "mesh\\..\\..\\x").isEmpty() && client_file(res, "").isEmpty());
     CHECK(read_dds(at.filePath("Res/textures/ui/b.dds")).isNull());
 }
