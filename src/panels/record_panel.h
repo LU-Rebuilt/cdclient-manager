@@ -8,6 +8,7 @@
 #include "chain_view.h"
 #include "core/npc.h"
 #include "form_panel.h"
+#include "preview_view.h"
 #include "sources_view.h"
 
 #include <QComboBox>
@@ -95,6 +96,7 @@ private:
     QTreeWidget* tree_;
     SourcesView* sources_;
     ChainView* chain_;
+    PreviewView* preview_;
     QPushButton *new_npc_, *duplicate_, *add_component_, *delete_;
 };
 

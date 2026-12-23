@@ -5,19 +5,16 @@
 // minifigs that give missions in 1.10.64.
 
 #include "editor.h"
+#include "minifig.h"
 
 namespace cdclient_manager {
 
-struct NpcPlan {
+struct NpcPlan : MinifigLook {
     QString name;          // what players see
     QString internal_name; // empty: the same
     QString description;
     QString type = "NPC";
     bool name_tag = true;
-
-    // MinifigComponent. Colors are BrickColors.id, the rest numbers of the decals.
-    int chest = 0, legs = 0, hairstyle = 0, haircolor = 0, chestdecal = 0, eyebrows = 1, eyes = 1, mouth = 1;
-    std::vector<qlonglong> wears;  // items
 
     int health = 1;
     double armor = 0;
@@ -31,10 +28,6 @@ struct NpcPlan {
     std::vector<Mission> missions;
     QString server_script, client_script;
 };
-
-// The looks and clothes of an object that is there, for another one like it.
-// False if it is not a minifig.
-bool copy_looks(DbManager& db, qlonglong object, NpcPlan& plan);
 
 // Returns the new object's number, the lowest above all others. Throws DbError.
 qlonglong create_npc(Batch& batch, const NpcPlan& plan);

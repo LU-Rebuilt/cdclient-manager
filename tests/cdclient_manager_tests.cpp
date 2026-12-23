@@ -1,11 +1,12 @@
 // Tests for the database part. With a path to a CDClient SQLite file, also adds every relation
-// of its diagram to a copy.
+// of its diagram to a copy. With the client's res folder after it, paints minifigs too.
 #include "db_manager.h"
 #include "schema_patcher.h"
 #include "sysdiagrams_decoder.h"
 #include "compare.h"
 #include "fdb_files.h"
 #include "table_model.h"
+#include "client_files.h"
 #include "item_sources.h"
 #include "lists.h"
 #include "mission_graph.h"
@@ -25,6 +26,7 @@
 #include <QTableWidget>
 #include <QTreeWidget>
 #include <QTemporaryDir>
+#include <QDir>
 #include <QFile>
 #include <algorithm>
 #include <cmath>
@@ -621,6 +623,45 @@ static void test_missions() {
     CHECK(g.missions.at(1).needed_by == std::vector<qlonglong>({2, 6}));
 }
 
+static void test_client_files() {
+    QTemporaryDir dir;
+    QDir at(dir.path());
+    CHECK(at.mkpath("Res/Mesh/env") && at.mkpath("Res/textures/ui"));
+    for (const char* name : {"Res/Mesh/env/A.nif", "Res/textures/ui/b.dds"}) {
+        QFile f(at.filePath(name));
+        CHECK(f.open(QIODevice::WriteOnly));
+    }
+    const QString res = at.filePath("Res");
+    CHECK(is_res_folder(res) && !is_res_folder(dir.path()));
+    CHECK(client_file(res, "mesh\\\\env\\\\a.nif").endsWith("A.nif"));
+    CHECK(client_file(res, "..\\..\\textures\\UI\\B.dds").endsWith("b.dds"));
+    CHECK(client_file(res, "mesh\\env").isEmpty() && client_file(res, "mesh\\..\\..\\x").isEmpty() && client_file(res, "").isEmpty());
+    CHECK(read_dds(at.filePath("Res/textures/ui/b.dds")).isNull());
+}
+
+// With the client's files as well
+static void test_minifig(const char* path, const QString& res) {
+    DbManager db;
+    db.open(path, false);
+    CHECK(is_res_folder(res));
+    MinifigLook look;
+    look.chest = 1;  // Bright Blue
+    look.legs = 0;   // Bright Red
+    look.chestdecal = 1;
+    auto near = [](QColor a, QColor b) { return std::abs(a.red() - b.red()) < 4 && std::abs(a.green() - b.green()) < 4 && std::abs(a.blue() - b.blue()) < 4; };
+    QImage t = minifig_texture(db, res, look);
+    CHECK(t.size() == QSize(512, 512));
+    CHECK(near(t.pixelColor(450, 60), brick_color(db, 1)));  // a sleeve
+    CHECK(near(t.pixelColor(20, 500), brick_color(db, 0)));  // a leg
+    for (const QPoint skin : {QPoint(5, 5), QPoint(300, 60)}) CHECK(near(t.pixelColor(skin), brick_color(db, 2)));  // head, hand
+    QImage other = minifig_texture(db, res, [&] { MinifigLook l = look; l.mouth = 5; return l; }());
+    CHECK(other != t && other.copy(0, 128, 512, 384) == t.copy(0, 128, 512, 384));  // only the face
+    // A worn shirt goes over the look's own
+    look.wears = {4330};  // Reddish Brown Shirt 10
+    t = minifig_texture(db, res, look);
+    CHECK(near(t.pixelColor(450, 60), brick_color(db, 9)) && near(t.pixelColor(20, 500), brick_color(db, 0)));
+}
+
 static void test_npc(const char* path) {
     QTemporaryDir dir;
     const std::string copy = dir.filePath("npc.sqlite").toStdString();
@@ -728,12 +769,14 @@ int main(int argc, char** argv) {
     test_relations();
     test_chances();
     test_missions();
+    test_client_files();
     if (argc > 1) {
         test_real(argv[1]);
         test_loot(argv[1]);
         test_records(argv[1]);
         test_npc(argv[1]);
         test_lists(argv[1]);
+        if (argc > 2) test_minifig(argv[1], argv[2]);
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

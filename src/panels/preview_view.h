@@ -1,0 +1,53 @@
+#pragma once
+// preview_view.h — "Preview": an object's model in 3D with its animations, and its icon.
+// Drawn by the NIF viewer's widget, from the client's files.
+
+#include "core/minifig.h"
+#include "model_animations.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <QWidget>
+#include <optional>
+
+namespace nif_viewer { class NifGLWidget; }
+
+namespace cdclient_manager {
+
+class PreviewView : public QWidget {
+    Q_OBJECT
+public:
+    explicit PreviewView(DbManager& db, QWidget* parent = nullptr);
+    void show_object(qlonglong object);
+    // One that is not in the database yet
+    void show_minifig(const MinifigLook& look);
+    // The model on screen, or empty; and why there is none.
+    const QString& model() const { return model_; }
+    QString message() const { return message_->text(); }
+    int animations() const { return static_cast<int>(list_.size()); }
+
+private:
+    void show_model(const QString& file, const MinifigLook* look);
+    void play(int row);
+    void choose_folder();
+
+    DbManager& db_;
+    qlonglong object_ = -1;
+    QString file_;     // what the object names: a .nif or .kfm
+    QString model_;    // the .nif shown
+    std::optional<MinifigLook> look_;  // on it
+    int shader_ = 0;
+    std::vector<nif_viewer::ModelAnimation> list_;
+    nif_viewer::AnimationFinder finder_;
+
+    QVBoxLayout* layout_;
+    nif_viewer::NifGLWidget* gl_ = nullptr;  // made when there is something to draw
+    QLabel *message_, *icon_;
+    QComboBox* animation_;
+    QPushButton *playing_, *folder_;
+};
+
+} // namespace cdclient_manager

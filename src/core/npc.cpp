@@ -21,24 +21,6 @@ qlonglong free_id(DbManager& db, const char* table) {
 
 } // namespace
 
-bool copy_looks(DbManager& db, qlonglong object, NpcPlan& plan) {
-    bool found = false;
-    db.query("SELECT m.chest, m.legs, m.hairstyle, m.haircolor, m.chestdecal, m.eyebrowstyle, m.eyesstyle, m.mouthstyle FROM MinifigComponent m"
-             " JOIN ComponentsRegistry c ON c.component_id=m.id AND c.component_type=35 WHERE c.id=? LIMIT 1;",
-             [&](sqlite3_stmt* s) {
-                 int c = 0;
-                 for (int* to : {&plan.chest, &plan.legs, &plan.hairstyle, &plan.haircolor, &plan.chestdecal, &plan.eyebrows, &plan.eyes, &plan.mouth})
-                     *to = sqlite3_column_int(s, c++);
-                 found = true;
-             }, {object});
-    if (!found) return false;
-    plan.wears.clear();
-    db.query("SELECT i.itemid FROM InventoryComponent i JOIN ComponentsRegistry c ON c.component_id=i.id AND c.component_type=17"
-             " WHERE c.id=? AND i.equip<>0 ORDER BY i.rowid;",
-             [&](sqlite3_stmt* s) { plan.wears.push_back(sqlite3_column_int64(s, 0)); }, {object});
-    return true;
-}
-
 qlonglong create_npc(Batch& b, const NpcPlan& plan) {
     if (plan.name.trimmed().isEmpty()) throw DbError("The NPC needs a name");
     DbManager& db = b.db;
