@@ -33,6 +33,12 @@ ListRows read_mission_problems(DbManager& db, Names& names) {
 // may go through all objects for each row.
 #define OF(table, type) "(SELECT c.id AS lot, x.* FROM ComponentsRegistry c JOIN " table " x ON x.id=c.component_id WHERE c.component_type=" type ")"
 
+static const std::vector<ListInfo::Edit> kSmashEdits = {
+    {"Health", "DestructibleComponent", "life", "DestructibleComponent"}, {"Armor", "DestructibleComponent", "armor", "DestructibleComponent"},
+    {"Imagination", "DestructibleComponent", "imagination", "DestructibleComponent"}, {"Level", "DestructibleComponent", "level", "DestructibleComponent"},
+    {"Loot matrix", "DestructibleComponent", "LootMatrixIndex", "DestructibleComponent"}, {"Coins", "DestructibleComponent", "CurrencyIndex", "DestructibleComponent"},
+    {"Smashable", "DestructibleComponent", "isSmashable", "DestructibleComponent"}, {"Name tag", "Objects", "nametag", "LOT"}};
+
 const std::vector<ListInfo>& lists() {
     static const std::vector<ListInfo> list = {
         {"Items", "Items", "Every item with its price, slot and rarity (LEGO: SampleItemView)",
@@ -41,7 +47,11 @@ const std::vector<ListInfo>& lists() {
          " i.isUnique AS [Only one], i.isBOP AS [Bound when picked up], i.isBOE AS [Bound when worn], i.isTwoHanded AS [Two hands],"
          " i.isKitPiece AS [Part of a set], i.reqPrecondition AS [Needs], i.id AS [ItemComponent]"
          " FROM ComponentsRegistry c JOIN Objects o ON o.id=c.id JOIN ItemComponent i ON i.id=c.component_id"
-         " LEFT JOIN mapItemTypes t ON t.id=i.itemType WHERE c.component_type=11 ORDER BY o.id"},
+         " LEFT JOIN mapItemTypes t ON t.id=i.itemType WHERE c.component_type=11 ORDER BY o.id", nullptr,
+         {{"Price", "ItemComponent", "baseValue", "ItemComponent"}, {"Rarity", "ItemComponent", "rarity", "ItemComponent"}, {"Stack", "ItemComponent", "stackSize", "ItemComponent"},
+          {"In loot", "ItemComponent", "inLootTable", "ItemComponent"}, {"In shops", "ItemComponent", "inVendor", "ItemComponent"},
+          {"Bound when picked up", "ItemComponent", "isBOP", "ItemComponent"}, {"Bound when worn", "ItemComponent", "isBOE", "ItemComponent"},
+          {"Needs", "ItemComponent", "reqPrecondition", "ItemComponent"}, {"Internal name", "Objects", "name", "LOT"}}},
         {"Items", "Bricks", "Bricks with LEGO's part number, price and files (LEGO: BrickView, vwBrickPrice, vBrickRenderAssets, BrickPhysics)",
          "SELECT o.id AS [LOT@Objects], b.LEGOBrickID AS [LEGO part], i.baseValue AS [Price], i.rarity AS [Rarity], i.stackSize AS [Stack],"
          " i.inLootTable AS [In loot], i.inVendor AS [In shops], r.render_asset AS [Model], p.physics_asset AS [Physics]"
@@ -57,14 +67,16 @@ const std::vector<ListInfo>& lists() {
          "  JOIN ComponentsRegistry k ON k.id=c.id AND k.component_type=2 JOIN RenderComponent r ON r.id=k.component_id"
          "  WHERE c.component_type=11 AND i.buildTypes & 2 AND r.render_asset<>'') m JOIN Objects o ON o.id=m.id ORDER BY o.id"},
 
-        {"Characters", "All that can be smashed", "Health, factions and loot (LEGO: vwDestructibleComponent)", DESTRUCTIBLE " ORDER BY o.type, o.id"},
-        {"Characters", "NPCs", "Of those, the ones marked as NPC (LEGO: vwDestructibleComponentNPCs)", DESTRUCTIBLE " AND d.isnpc=1 ORDER BY o.type, o.id"},
-        {"Characters", "NPCs with a name tag", "LEGO: vwDestructibleComponentNPCsTAGS", DESTRUCTIBLE " AND d.isnpc=1 AND o.nametag=1 ORDER BY o.type, o.id"},
+        {"Characters", "All that can be smashed", "Health, factions and loot (LEGO: vwDestructibleComponent)", DESTRUCTIBLE " ORDER BY o.type, o.id", nullptr, kSmashEdits},
+        {"Characters", "NPCs", "Of those, the ones marked as NPC (LEGO: vwDestructibleComponentNPCs)", DESTRUCTIBLE " AND d.isnpc=1 ORDER BY o.type, o.id", nullptr, kSmashEdits},
+        {"Characters", "NPCs with a name tag", "LEGO: vwDestructibleComponentNPCsTAGS", DESTRUCTIBLE " AND d.isnpc=1 AND o.nametag=1 ORDER BY o.type, o.id", nullptr, kSmashEdits},
         {"Characters", "Vendors", "Who sells, at what price, and how many different items",
          "SELECT o.id AS [LOT@Objects], v.buyScalar AS [Buy price x], v.sellScalar AS [Sell price x], v.refreshTimeSeconds AS [New stock after s],"
          " v.LootMatrixIndex AS [Loot matrix], (SELECT count(DISTINCT t.itemid) FROM LootMatrix m JOIN LootTable t ON"
          " t.LootTableIndex=m.LootTableIndex WHERE m.LootMatrixIndex=v.LootMatrixIndex) AS [Items], v.id AS [VendorComponent]"
-         " FROM ComponentsRegistry c JOIN Objects o ON o.id=c.id JOIN VendorComponent v ON v.id=c.component_id WHERE c.component_type=16 ORDER BY o.id"},
+         " FROM ComponentsRegistry c JOIN Objects o ON o.id=c.id JOIN VendorComponent v ON v.id=c.component_id WHERE c.component_type=16 ORDER BY o.id", nullptr,
+         {{"Buy price x", "VendorComponent", "buyScalar", "VendorComponent"}, {"Sell price x", "VendorComponent", "sellScalar", "VendorComponent"},
+          {"New stock after s", "VendorComponent", "refreshTimeSeconds", "VendorComponent"}}},
 
         {"Loot", "Items by loot matrix", "What each loot matrix can give. Chance: at least one, each time the matrix is rolled, as DarkflameServer "
          "draws it; the shops use the matrices differently (LEGO: LootItemsByMatrix)",
@@ -72,14 +84,15 @@ const std::vector<ListInfo>& lists() {
          " i.rarity AS [Rarity], m.percent AS [Roll], m.minToDrop AS [Min], m.maxToDrop AS [Max], t.MissionDrop AS [Missions only]"
          " FROM LootMatrix m JOIN LootTable t ON t.LootTableIndex=m.LootTableIndex"
          " LEFT JOIN " OF("ItemComponent", "11") " i ON i.lot=t.itemid"
-         " ORDER BY m.LootMatrixIndex, m.rowid, t.rowid", nullptr, true},
+         " ORDER BY m.LootMatrixIndex, m.rowid, t.rowid", nullptr, {}, true},
 
         {"Missions", "Missions", "Who gives them, where they end, and what they reward",
          "SELECT m.id AS [Mission@Missions], m.defined_type AS [Type], m.defined_subtype AS [Subtype], m.isMission AS [Mission, not achievement],"
          " NULLIF(m.offer_objectID,-1) AS [Given by@Objects], NULLIF(m.target_objectID,-1) AS [Ends at@Objects], m.prereqMissionID AS [Needs],"
          " m.reward_currency AS [Coins], m.LegoScore AS [U-Score], NULLIF(m.reward_item1,-1) AS [Item 1@Objects], NULLIF(m.reward_item2,-1) AS [Item 2@Objects],"
          " NULLIF(m.reward_item3,-1) AS [Item 3@Objects], NULLIF(m.reward_item4,-1) AS [Item 4@Objects], m.isChoiceReward AS [Choose one], m.repeatable AS [Repeatable]"
-         " FROM Missions m ORDER BY m.id"},
+         " FROM Missions m ORDER BY m.id", nullptr,
+         {{"Coins", "Missions", "reward_currency", "Mission"}, {"U-Score", "Missions", "LegoScore", "Mission"}, {"Repeatable", "Missions", "repeatable", "Mission"}}},
         {"Missions", "What is wrong with missions", "Missions nobody can start, nobody gives, or that name something that is not there", "", read_mission_problems},
 
         {"Objects", "Components", "Every component of every object (LEGO: SampleViewComponents, vComponentsRegistryWithTypes)",
@@ -101,7 +114,8 @@ const std::vector<ListInfo>& lists() {
          "SELECT o.id AS [LOT@Objects], o.type AS [Type], r.render_asset AS [Model], r.icon_asset AS [Icon file], r.shader_id AS [Shader@mapShaders],"
          " r.effect1 AS [Effect 1], r.effect2 AS [Effect 2], r.effect3 AS [Effect 3], r.effect4 AS [Effect 4], r.effect5 AS [Effect 5], r.effect6 AS [Effect 6],"
          " r.animationGroupIDs AS [Animation groups], r.fade AS [Fades], r.usedropshadow AS [Drop shadow], r.id AS [RenderComponent]"
-         " FROM ComponentsRegistry c JOIN Objects o ON o.id=c.id JOIN RenderComponent r ON r.id=c.component_id WHERE c.component_type=2 ORDER BY o.id"},
+         " FROM ComponentsRegistry c JOIN Objects o ON o.id=c.id JOIN RenderComponent r ON r.id=c.component_id WHERE c.component_type=2 ORDER BY o.id", nullptr,
+         {{"Model", "RenderComponent", "render_asset", "RenderComponent"}, {"Icon file", "RenderComponent", "icon_asset", "RenderComponent"}, {"Shader", "RenderComponent", "shader_id", "RenderComponent"}}},
         {"Objects", "Physics", "Speeds, sizes and collision (LEGO: SamplePhysicsView)",
          "SELECT o.id AS [LOT@Objects], c.component_type AS [Component@component_type], p.physics_asset AS [Physics], p.speed AS [Speed], p.rotSpeed AS [Turn speed],"
          " p.jump AS [Jump], p.doublejump AS [Double jump], p.airSpeed AS [Air speed], p.jumpAirSpeed AS [Jump air speed], p.playerHeight AS [Height],"

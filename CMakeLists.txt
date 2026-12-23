@@ -92,6 +92,8 @@ add_executable(cdclient_manager
     src/core/minifig.cpp                        src/core/minifig.h
     src/core/item_sources.cpp                   src/core/item_sources.h
     src/core/loot_run.cpp                       src/core/loot_run.h
+    src/core/bulk.cpp                           src/core/bulk.h
+    src/panels/bulk_dialog.cpp                  src/panels/bulk_dialog.h
     src/core/mission_graph.cpp                  src/core/mission_graph.h
     # Panels: top-level tab widgets
     src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
@@ -187,6 +189,8 @@ if(PROJECT_IS_TOP_LEVEL)
         src/panels/npc_dialog.cpp                   src/panels/npc_dialog.h
         src/core/item_sources.cpp
         src/core/loot_run.cpp
+        src/core/bulk.cpp
+        src/panels/bulk_dialog.cpp                  src/panels/bulk_dialog.h
         src/core/mission_graph.cpp
         src/panels/sources_view.cpp                 src/panels/sources_view.h
         src/panels/chain_view.cpp                   src/panels/chain_view.h

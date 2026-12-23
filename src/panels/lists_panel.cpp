@@ -11,6 +11,7 @@
 #include <QSplitter>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <set>
 
 namespace cdclient_manager {
 
@@ -110,8 +111,12 @@ ListsPanel::ListsPanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
             emit editor_.failed(QString::fromUtf8(e.what()));
         }
     });
+    many_ = new QPushButton("Change many…");
+    many_->setToolTip("One column of the selected rows, or of all shown when fewer than two are selected");
+    connect(many_, &QPushButton::clicked, this, &ListsPanel::change_many);
     auto* bottom = new QHBoxLayout;
     bottom->addWidget(csv);
+    bottom->addWidget(many_);
     bottom->addWidget(new QLabel("Double-click opens the object"));
     bottom->addStretch();
     bottom->addWidget(count_);
@@ -168,6 +173,7 @@ void ListsPanel::read() {
     if (!editor_.db().is_open()) return;
     const ListInfo& list = lists()[static_cast<size_t>(current_)];
     about_->setText(list.about);
+    many_->setEnabled(!list.edits.empty());
     stale_ = false;
     const bool first = model_->columnCount() == 0;
     QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -224,6 +230,58 @@ void ListsPanel::context_menu(const QPoint& pos) {
     }
     menu.addAction("Copy", this, [text = at.data().toString()] { QApplication::clipboard()->setText(text); });
     menu.exec(view_->viewport()->mapToGlobal(pos));
+}
+
+std::vector<BulkDialog::Column> ListsPanel::bulk_columns() const {
+    std::vector<BulkDialog::Column> out;
+    const auto& data = model_->list();
+    std::set<int> chosen;
+    for (const QModelIndex& i : view_->selectionModel()->selectedIndexes()) chosen.insert(i.row());
+    if (chosen.size() < 2) {
+        chosen.clear();
+        for (int r = 0; r < order_->rowCount(); ++r) chosen.insert(chosen.end(), r);
+    }
+    auto at = [&](const char* title) {
+        for (size_t c = 0; c < data.columns.size(); ++c)
+            if (data.columns[c].title == title) return static_cast<int>(c);
+        return -1;
+    };
+    DbManager& db = editor_.db();
+    std::map<std::string, std::map<qlonglong, std::vector<int64_t>>> rowids;  // by table and number
+    for (const ListInfo::Edit& e : lists()[static_cast<size_t>(current_)].edits) {
+        const int key = at(e.key);
+        if (key < 0 || !db.has_table(e.table)) continue;
+        auto [known, added] = rowids.try_emplace(e.table);
+        if (added)
+            db.query("SELECT rowid, id FROM " + DbManager::quoted(e.table) + ";",
+                     [&](sqlite3_stmt* s) { known->second[sqlite3_column_int64(s, 1)].push_back(sqlite3_column_int64(s, 0)); });
+        BulkDialog::Column c{e.title, e.column, {}, {}};
+        std::set<int> taken;           // rows of the list
+        std::set<qlonglong> numbers;
+        for (int r : chosen) {
+            const int source = order_->mapToSource(order_->index(r, 0)).row();
+            const auto& row = data.rows[static_cast<size_t>(source)];
+            taken.insert(source);
+            numbers.insert(row[static_cast<size_t>(key)].toLongLong());
+            const auto found = known->second.find(row[static_cast<size_t>(key)].toLongLong());
+            if (!row[static_cast<size_t>(key)].isValid() || found == known->second.end()) continue;
+            const QString label = row[0].toString() + "  " + (row.size() > 1 ? row[1].toString() : QString());
+            for (int64_t id : found->second) c.rows.push_back({e.table, id, label});
+        }
+        // Objects can share a component: those that are not chosen change as well.
+        int others = 0;
+        for (size_t i = 0; i < data.rows.size(); ++i)
+            others += !taken.contains(static_cast<int>(i)) && data.rows[i][static_cast<size_t>(key)].isValid() && numbers.contains(data.rows[i][static_cast<size_t>(key)].toLongLong());
+        if (others) c.note = QString("%1 objects that are not chosen share these rows of %2 and change as well.").arg(others).arg(e.table);
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+void ListsPanel::change_many() {
+    auto columns = bulk_columns();
+    if (columns.empty()) return;
+    BulkDialog(editor_, std::move(columns), lists()[static_cast<size_t>(current_)].title, this).exec();
 }
 
 void ListsPanel::save_csv(const QString& path) const {

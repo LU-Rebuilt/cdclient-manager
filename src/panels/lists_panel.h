@@ -4,6 +4,7 @@
 
 #include "core/editor.h"
 #include "core/lists.h"
+#include "bulk_dialog.h"
 
 #include <QAbstractTableModel>
 #include <QLabel>
@@ -54,6 +55,8 @@ public:
     const QSortFilterProxyModel& rows() const { return *order_; }
     // What is shown, in its order. Throws DbError.
     void save_csv(const QString& path) const;
+    // The columns of this list that can be changed for many rows: the selected ones, or all shown.
+    std::vector<BulkDialog::Column> bulk_columns() const;
     // What the row is about, or the thing the clicked cell refers to.
     void open_at(const QModelIndex& shown);
 
@@ -68,6 +71,7 @@ private:
     void read();
     void update_count();
     void context_menu(const QPoint& pos);
+    void change_many();
     std::pair<std::string, qlonglong> meant_by(const QModelIndex& shown) const;
 
     Editor& editor_;
@@ -81,6 +85,7 @@ private:
     QLabel *about_, *count_;
     QLineEdit* filter_;
     QTableView* view_;
+    QPushButton* many_;
 };
 
 } // namespace cdclient_manager

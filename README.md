@@ -19,6 +19,7 @@ Qt6-based CDClient database manager for LEGO Universe.
   - Missions and items also have a form: tasks, rewards, NPCs and what is said; or price, skills, look and set
   - Game text (names, descriptions, mission text) is edited here too, in every language of `locale.xml`
 - **Lists** — Ready-made lists that join the tables: items, bricks, everything that can be smashed, NPCs, vendors, what each loot matrix gives and how likely, scripts, models, physics. Most follow the views of LEGO's own database. Filter, sort, save as `.csv`; double-click opens the object
+- **Change many** — In lists and tables: multiply, add, set or replace text in one column of all rows shown or selected, such as the prices of all hats, with a preview and one undo
 - **Levels** — The U-Score every level needs, as a chart and a table to edit, the steps made longer or shorter from any level on, and what players get on the way
 - **Tables** — Browse, filter, sort and edit any table. Right-click a cell to go to what it refers to, choose another by name, or see what uses the row
 - **Loot & Vendors** — Loot matrices, object loot and vendor stock, and *Try it*: smash an enemy or open a package thousands of times and see what comes out

@@ -3,6 +3,7 @@
 // delete rows, and follow what a cell refers to.
 
 #include "core/table_model.h"
+#include "bulk_dialog.h"
 
 #include <QLabel>
 #include <QLineEdit>
@@ -23,6 +24,8 @@ public:
     void show_row(const std::string& table, int64_t rowid);
     void reload() { model_->reload(); }
 
+    // Every column, for the selected rows, or all shown when fewer than two are selected.
+    std::vector<BulkDialog::Column> bulk_columns() const;
     TableModel* model() const { return model_; }
     QTableView* view() const { return table_view_; }
 
@@ -30,6 +33,7 @@ public slots:
     void add_row();
     void duplicate_rows();
     void delete_rows();
+    void change_many();
 
 signals:
     void status_message(const QString& msg);

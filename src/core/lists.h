@@ -16,6 +16,10 @@ struct ListInfo {
     const char* sql;
     // Instead of sql, for what SQL cannot find
     struct ListRows (*read)(DbManager& db, Names& names) = nullptr;
+    // Columns that can be changed for many rows at once: the title here, and where it is stored. The
+    // row is found by the number in the column `key` of the list.
+    struct Edit { const char *title, *table, *column, *key; };
+    std::vector<Edit> edits = {};
     bool chances = false;  // needs a "Chance %" from the columns Roll, Min, Max, Rarity and the two tables
 };
 const std::vector<ListInfo>& lists();

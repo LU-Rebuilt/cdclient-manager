@@ -10,6 +10,7 @@
 #include "item_sources.h"
 #include "lists.h"
 #include "mission_graph.h"
+#include "panels/bulk_dialog.h"
 #include "panels/levels_panel.h"
 #include "panels/lists_panel.h"
 #include "panels/outline_view.h"
@@ -994,6 +995,91 @@ static void test_loot_run(const char* path) {
     CHECK(!panel.set_object(6086));  // a hat drops nothing
 }
 
+static void test_bulk() {
+    DbManager db;
+    db.open(":memory:");
+    db.exec("CREATE TABLE \"T\" (id INT32, price INT32, rate REAL, name TEXT4, flag INT_BOOL);"
+            "INSERT INTO T VALUES (1, 10, 0.5, 'old hat', 1), (2, 15, NULL, 'Old shoe', 0), (3, NULL, 2, NULL, 1), (4, 2000000000, 1, 'an old, old boat', 0);");
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    auto rows = [](std::initializer_list<int64_t> ids) {
+        std::vector<BulkRow> out;
+        for (int64_t i : ids) out.push_back({"T", i, QString::number(i)});
+        return out;
+    };
+    using Kind = BulkOperation::Kind;
+    // Whole numbers are rounded; a row without a number stays, one given twice counts once.
+    BulkPlan p = plan_bulk(db, rows({1, 2, 3, 2, 99}), "price", {Kind::Multiply, "1.5", {}, {}, {}});
+    CHECK(p.changes.size() == 2 && p.unset == 1 && p.changes[0].after == 15 && p.changes[1].after == 23);  // 22.5
+    CHECK(apply_bulk(editor, p, "x") && one(db, "SELECT group_concat(price) FROM T WHERE id<3") == "15,23" && undo.count() == 1);
+    undo.undo();
+    CHECK(one(db, "SELECT group_concat(price) FROM T WHERE id<3") == "10,15");
+    p = plan_bulk(db, rows({1, 2}), "price", {Kind::Add, "-12", {}, 0, {}});
+    CHECK(p.changes.size() == 2 && p.changes[0].after == 0 && p.changes[1].after == 3);
+    p = plan_bulk(db, rows({1, 2, 3}), "price", {Kind::Set, "10", {}, {}, {}});
+    CHECK(p.changes.size() == 2 && p.same == 1);
+    p = plan_bulk(db, rows({1, 2, 3, 4}), "name", {Kind::Replace, "old", "new", {}, {}});
+    CHECK(p.changes.size() == 2 && p.same == 1 && p.unset == 1 && p.changes[1].after == "an new, new boat");
+    p = plan_bulk(db, rows({1, 3}), "name", {Kind::Null, {}, {}, {}, {}});
+    CHECK(p.changes.size() == 1 && p.same == 1 && !p.changes[0].after.isValid());
+    auto refused = [&](const char* column, const BulkOperation& op, std::initializer_list<int64_t> ids) {
+        try {
+            plan_bulk(db, rows(ids), column, op);
+            return false;
+        } catch (const DbError&) {
+            return true;
+        }
+    };
+    CHECK(refused("price", {Kind::Multiply, "2", {}, {}, {}}, {4}));       // too large for the game
+    CHECK(refused("price", {Kind::Multiply, "1,500", {}, {}, {}}, {1}));   // a thousand, or one and a half?
+    CHECK(refused("name", {Kind::Multiply, "2", {}, {}, {}}, {1}) && refused("price", {Kind::Replace, "1", "2", {}, {}}, {1}));
+    CHECK(refused("flag", {Kind::Add, "1", {}, {}, {}}, {1}) && refused("nothing", {Kind::Null, {}, {}, {}, {}}, {1}));
+    CHECK(refused("price", {Kind::Add, "1", {}, 5, 2}, {1}));
+
+    BulkDialog dialog(editor, {{"Price", "price", rows({1, 2}), {}}}, "T");
+    dialog.choose(0, {Kind::Multiply, "2", {}, {}, 25});
+    CHECK(dialog.plan().changes.size() == 2 && dialog.plan().changes[1].after == 25);
+    CHECK(dialog.apply() && one(db, "SELECT group_concat(price) FROM T WHERE id<3") == "20,25");
+}
+
+static void test_bulk_lists(const char* path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("bulk.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    ListsPanel lists_panel(editor, names);
+    // Every column a list offers must be there, in the list and in its table.
+    for (size_t i = 0; i < lists().size(); ++i) {
+        lists_panel.show_list(static_cast<int>(i));
+        const auto columns = lists_panel.bulk_columns();
+        CHECK(columns.size() == lists()[i].edits.size());
+        for (const auto& c : columns) {
+            CHECK(!c.rows.empty());
+            bool there = false;
+            for (const ColumnInfo& info : db.columns(c.rows.front().table)) there |= info.name == c.name;
+            CHECK(there);
+        }
+    }
+    // The prices of all hats, half as much again
+    lists_panel.show_list(0);
+    lists_panel.filter("Hat");
+    const auto columns = lists_panel.bulk_columns();
+    const BulkPlan plan = plan_bulk(db, columns[0].rows, columns[0].name, {BulkOperation::Kind::Multiply, "1.5", {}, {}, {}});
+    CHECK(columns[0].title == "Price" && plan.changes.size() > 50 && apply_bulk(editor, plan, "hats"));
+    CHECK(!compare(db, original).empty() && undo.count() == 1);
+    undo.undo();
+    CHECK(compare(db, original).empty());
+    TableViewPanel tables(editor, names);
+    tables.load_table("Missions");
+    CHECK(tables.bulk_columns().size() == db.columns("Missions").size() && static_cast<int>(tables.bulk_columns()[0].rows.size()) == tables.model()->rowCount());
+}
+
 static void test_lists(const char* path) {
     DbManager db;
     db.open(path, false);
@@ -1057,6 +1143,7 @@ int main(int argc, char** argv) {
     test_chances();
     test_missions();
     test_outline();
+    test_bulk();
     test_client_files();
     if (argc > 1) {
         test_real(argv[1]);
@@ -1069,6 +1156,7 @@ int main(int argc, char** argv) {
         test_property(argv[1]);
         test_levels(argv[1]);
         test_loot_run(argv[1]);
+        test_bulk_lists(argv[1]);
         test_lists(argv[1]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
     }

@@ -62,6 +62,7 @@ TableViewPanel::TableViewPanel(Editor& editor, Names& names, QWidget* parent)
     bottom->addWidget(button("Add row", "A new row; every column starts as NULL", &TableViewPanel::add_row));
     bottom->addWidget(button("Duplicate", "Copy the selected rows", &TableViewPanel::duplicate_rows));
     bottom->addWidget(button("Delete", "Delete the selected rows", &TableViewPanel::delete_rows));
+    bottom->addWidget(button("Change many…", "One column of the selected rows, or of all shown when fewer than two are selected", &TableViewPanel::change_many));
     bottom->addStretch();
     bottom->addWidget(row_count_label_);
     for (auto signal : {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved})
@@ -188,6 +189,35 @@ void TableViewPanel::duplicate_rows() {
 void TableViewPanel::delete_rows() {
     const auto rows = selected_rowids();
     if (!rows.empty()) editor_.remove(model_->current_table(), rows);  // can be undone, so no question
+}
+
+std::vector<BulkDialog::Column> TableViewPanel::bulk_columns() const {
+    std::vector<BulkDialog::Column> out;
+    const std::string table = model_->current_table();
+    if (table.empty()) return out;
+    std::set<int> chosen;
+    for (const QModelIndex& i : table_view_->selectionModel()->selectedIndexes()) chosen.insert(i.row());
+    if (chosen.size() < 2) {
+        chosen.clear();
+        for (int r = 0; r < model_->rowCount(); ++r) chosen.insert(chosen.end(), r);
+    }
+    std::vector<BulkRow> rows;
+    for (int r : chosen) {
+        QStringList label;  // its first two columns
+        for (int c = 0; c < std::min(model_->columnCount(), 2); ++c) label << DbManager::display(model_->value(model_->index(r, c)));
+        rows.push_back({table, model_->rowid(r), label.join("  ")});
+    }
+    for (int c = 0; c < model_->columnCount(); ++c) out.push_back({QString::fromStdString(model_->column(c)), model_->column(c), rows, {}});
+    return out;
+}
+
+void TableViewPanel::change_many() {
+    auto columns = bulk_columns();
+    if (columns.empty()) return;
+    const QModelIndex at = table_view_->currentIndex();
+    BulkDialog dialog(editor_, std::move(columns), QString::fromStdString(model_->current_table()), this);
+    if (at.isValid()) dialog.choose(at.column(), {BulkOperation::Kind::Set, {}, {}, {}, {}});
+    dialog.exec();
 }
 
 void TableViewPanel::context_menu(const QPoint& pos) {
