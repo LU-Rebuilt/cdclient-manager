@@ -10,6 +10,7 @@
 #include "form_panel.h"
 #include "preview_view.h"
 #include "sources_view.h"
+#include "zone_view.h"
 
 #include <QComboBox>
 #include <QLabel>
@@ -98,6 +99,7 @@ private:
     QTreeWidget* tree_;
     SourcesView* sources_;
     ChainView* chain_;
+    ZoneView* zone_;
     PreviewView* preview_;       // the tab
     PreviewView* beside_form_;
     QSplitter* form_page_;

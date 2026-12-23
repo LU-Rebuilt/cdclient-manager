@@ -1,6 +1,7 @@
 #include "form_panel.h"
 #include "outline_view.h"
 #include "picker.h"
+#include "core/client_files.h"
 #include "core/item_sources.h"
 
 #include <QCheckBox>
@@ -96,6 +97,7 @@ bool FormPanel::can_show(const std::string& kind_table, qlonglong key) const {
     if (kind_table == "Missions") return rowid_of("Missions", "id", key).has_value();
     if (kind_table == "ItemSets") return rowid_of("ItemSets", "setID", key).has_value();
     if (kind_table == "PropertyTemplate") return rowid_of("PropertyTemplate", "id", key).has_value();
+    if (kind_table == "ZoneTable") return rowid_of("ZoneTable", "zoneID", key).has_value();
     if (kind_table == "Activities") return rowid_of("Activities", "ActivityID", key).has_value();
     if (kind_table != "Objects" || !rowid_of("Objects", "id", key)) return false;
     const Component item = component_of(db_, key, 11), smash = component_of(db_, key, 7);
@@ -140,6 +142,10 @@ std::string FormPanel::layout_of_rows() const {
     } else if (kind_ == "PropertyTemplate") {
         list("PropertyTemplate", "id", key_);
         out += "z" + db_.first("SELECT mapID FROM PropertyTemplate WHERE id=? LIMIT 1;", {key_}).toString().toStdString();
+    } else if (kind_ == "ZoneTable") {
+        list("ZoneTable", "zoneID", key_);
+        for (const char* table : {"ZoneSummary", "ZoneLoadingTips"})
+            if (db_.has_table(table)) list(table, table == std::string("ZoneSummary") ? "zoneID" : "zoneid", key_);
     } else if (kind_ == "Activities") {
         list("Activities", "ActivityID", key_);
         list("ActivityText", "activityID", key_);
@@ -172,6 +178,7 @@ void FormPanel::build() {
     else if (kind_ == "ItemSets") build_set();
     else if (kind_ == "Activities") build_activity();
     else if (kind_ == "PropertyTemplate") build_property();
+    else if (kind_ == "ZoneTable") build_zone();
     else if (const Component item = component_of(db_, key_, 11); item.id > 0 && rowid_of("ItemComponent", "id", item.id)) build_item();
     else build_enemy();
     static_cast<QVBoxLayout*>(page_->layout())->addStretch();
@@ -1280,6 +1287,124 @@ void FormPanel::build_property() {
         delete tree;
         form->addRow(new QLabel("No entrance and no launch pad leads to its zone."));
     }
+}
+
+// ---- zones ------------------------------------------------------------------
+
+void FormPanel::build_zone() {
+    const auto row = rowid_of("ZoneTable", "zoneID", key_);
+    if (!row) return;
+    auto at = [&](const char* column) { return Place{"ZoneTable", *row, column}; };
+    auto note = [&](QFormLayout* form, const QString& text) {
+        auto* label = new QLabel(text);
+        label->setStyleSheet("color: gray;");
+        label->setWordWrap(true);
+        form->addRow("", label);
+        return label;
+    };
+
+    auto* form = group("Zone");
+    add(form, "Name", text(phrase_kind("ZoneTable", "DisplayDescription"), key_));
+    add(form, "Summary", text(phrase_kind("ZoneTable", "summary"), key_));
+    add(form, "File", line(at("zoneName"), "The .luz file, from res/maps"));
+    add(form, "Picture", suggestions(at("thumbnail")));
+    note(form, "The picture and the summary show in the list of an entrance that leads to several zones.");
+    add(form, "Only with feature", suggestions(at("gate_version")));
+
+    form = group("Players");
+    add(form, "How many", row_of({new QLabel("up to"), line(at("population_soft_cap"), "A server opens another one of the zone from here"), new QLabel("at most"), line(at("population_hard_cap"))}));
+    add(form, "", row_of({flag(at("petsAllowed"), "Pets allowed"), flag(at("mountsAllowed"), "Mounts allowed"), flag(at("PlayerLoseCoinsOnDeath"), "Coins are lost when smashed"),
+                          flag(at("disableSaveLoc"), "Place is not saved")}));
+    add(form, "Team members count within", line(at("teamRadius"), "For loot and missions. Not set or 0: 250. Below 0: anywhere in the zone"));
+
+    form = group("Its script");
+    add(form, "Control object", reference(at("zoneControlTemplate"), "Objects", "id"));
+    add(form, "Script", reference(at("scriptID"), "ScriptComponent", "id"));
+    auto* unused = note(form, "");
+    auto warn = [=, this] {
+        const qlonglong object = stored({"ZoneTable", *row, "zoneControlTemplate"}).toLongLong(), script = stored({"ZoneTable", *row, "scriptID"}).toLongLong();
+        const bool other = object > 0 && object != 2365;
+        unused->setText(other && script > 0 ? "The game does not use this script: with a control object of its own, a zone takes the script of that object."
+                        : other             ? "The script is the one of the control object."
+                                            : "Without a control object of its own, a zone has object 2365 with this script.");
+    };
+    warn();
+    refresh_.push_back(warn);
+
+    form = group("Physics and view");
+    const Choices steps{{QVariant(), "not set"}, {"high", "high: 60 steps a second"}, {"medium", "medium: 30 steps a second"}, {"low", "low: 15 steps a second"}};
+    add(form, "Physics in the game", choice(at("clientPhysicsFramerate"), steps));
+    add(form, "Physics on the server", choice(at("serverPhysicsFramerate"), {{QVariant(), "not set"}, {"high", "high"}, {"medium", "medium"}, {"low", "low"}}));
+    add(form, "Objects are sent", row_of({new QLabel("within"), line(at("ghostdistance_min")), new QLabel("and dropped beyond"), line(at("ghostdistance"))}));
+    note(form, "Only a server uses these two distances.");
+    add(form, "Bricks of what is smashed", row_of({new QLabel("all up to"), line(at("smashableMinDistance"), "Not set: 15"), new QLabel("fewest from"), line(at("smashableMaxDistance"), "Not set: 125")}));
+    add(form, "Size on the minimap", row_of({line(at("widthInChunks"), "Not set: 10"), new QLabel("x"), line(at("heightInChunks"), "Not set: 10"), new QLabel("chunks")}));
+    add(form, "Audio mixer program", suggestions(at("mixerProgram")));
+
+    if (db_.has_table("ZoneSummary")) {
+        form = group("On its summary");
+        for (int64_t r : rowids_of("ZoneSummary", "zoneID", key_)) {
+            auto* one = row_of({choice({"ZoneSummary", r, "type"}, {{0, "Imagination bricks"}, {1, "Flags or the like"}, {2, "Pets"}}),
+                                reference({"ZoneSummary", r, "value"}, "Missions", "id"), button("Remove", [this, r] { editor_.remove("ZoneSummary", {r}); })});
+            static_cast<QHBoxLayout*>(one->layout())->setStretch(1, 1);
+            form->addRow(one);
+        }
+        form->addRow(button("Add an achievement", [this] { add_summary(); }));
+    }
+
+    if (db_.has_table("ZoneLoadingTips")) {
+        form = group("While it loads");
+        const auto tips = rowids_of("ZoneLoadingTips", "zoneid", key_);
+        const int general = db_.first("SELECT COUNT(*) FROM ZoneLoadingTips WHERE COALESCE(zoneid,0) IN (0,-1);").toInt();
+        note(form, tips.empty() ? QString("It has no pictures of its own, so the game shows the %1 general ones.").arg(general)
+                                : QString("The game shows these instead of the %1 general ones, one a minute: by chance, more often those with more weight, and none twice until all were shown.").arg(general));
+        const QString res = res_folder(db_.path());
+        for (int64_t r : tips) {
+            const qlonglong id = stored({"ZoneLoadingTips", r, "id"}).toLongLong();
+            auto* picture = new QLabel;
+            picture->setFixedSize(150, 100);
+            picture->setAlignment(Qt::AlignCenter);
+            auto show = [=, this] {
+                const QString file = client_file(res, stored({"ZoneLoadingTips", r, "imagelocation"}).toString());
+                if (picture->property("file").isValid() && picture->property("file").toString() == file) return;
+                picture->setProperty("file", file);
+                const QImage image = file.isEmpty() ? QImage() : read_dds(file);
+                if (image.isNull()) picture->setText(res.isEmpty() ? "" : "no such picture");
+                else picture->setPixmap(QPixmap::fromImage(image.scaled(picture->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+            };
+            show();
+            refresh_.push_back(show);
+            auto* fields = new QWidget;
+            auto* tip = new QFormLayout(fields);
+            tip->setContentsMargins(0, 0, 0, 0);
+            add(tip, "Picture", line({"ZoneLoadingTips", r, "imagelocation"}, "A .dds file, from res"));
+            for (const char* part : {"title", "tip1", "tip2"}) {
+                const PhraseKind& kind = phrase_kind("ZoneLoadingTips", part);
+                add(tip, kind.label, text(kind, id));
+            }
+            add(tip, "Weight", row_of({line({"ZoneLoadingTips", r, "weight"}), new QLabel("with feature"), suggestions({"ZoneLoadingTips", r, "gate_version"}),
+                                       button("Remove", [this, r] { editor_.remove("ZoneLoadingTips", {r}); })}));
+            auto* one = row_of({picture, fields});
+            static_cast<QHBoxLayout*>(one->layout())->setStretch(1, 1);
+            form->addRow(one);
+        }
+        form->addRow(button("Add a picture", [this] { add_loading_tip(); }));
+    }
+}
+
+bool FormPanel::add_summary() {
+    return editor_.run("Add to the summary", [&](Batch& b) {
+        const qlonglong id = db_.first("SELECT COALESCE(MAX(_uniqueID),0)+1 FROM ZoneSummary;").toLongLong();
+        const qlonglong type = db_.first("SELECT COALESCE(MAX(type)+1,0) FROM ZoneSummary WHERE zoneID=?;", {key_}).toLongLong();
+        b.insert("ZoneSummary", {{"zoneID", key_}, {"type", std::min(type, qlonglong(2))}, {"value", -1}, {"_uniqueID", id}});
+    });
+}
+
+bool FormPanel::add_loading_tip() {
+    return editor_.run("Add loading picture", [&](Batch& b) {
+        const qlonglong id = db_.first("SELECT COALESCE(MAX(id),0)+1 FROM ZoneLoadingTips;").toLongLong();
+        b.insert("ZoneLoadingTips", {{"id", id}, {"zoneid", key_}, {"localize", 1}, {"locStatus", 2}, {"weight", 1}});
+    });
 }
 
 // ---- racing -----------------------------------------------------------------

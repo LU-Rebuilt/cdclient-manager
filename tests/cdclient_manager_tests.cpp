@@ -6,6 +6,7 @@
 #include "compare.h"
 #include "fdb_files.h"
 #include "table_model.h"
+#include "zone_files.h"
 #include "client_files.h"
 #include "item_sources.h"
 #include "lists.h"
@@ -892,6 +893,73 @@ static void test_property(const char* path) {
     CHECK(compare(db, original).empty());
 }
 
+static void test_zone(const char* path, const char* res) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("zone.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    FormPanel form(editor, names);
+    for (qlonglong id : {1000, 1100, 1150, 1200, 1302, 1601, 2000}) {
+        CHECK(form.can_show("ZoneTable", id));
+        form.show_record("ZoneTable", id);
+    }
+    CHECK(!form.can_show("ZoneTable", 999999) && undo.count() == 0 && compare(db, original).empty());
+    form.show_record("ZoneTable", 1000);
+    CHECK(form.add_summary() && form.add_loading_tip());
+    CHECK(db.first("SELECT COUNT(*) FROM ZoneLoadingTips WHERE zoneid=1000;").toInt() >= 1);
+    CHECK(db.first("SELECT COUNT(*) - COUNT(DISTINCT id) FROM ZoneLoadingTips;").toInt() == 0);
+    undo.undo();
+    undo.undo();
+    CHECK(compare(db, original).empty());
+    if (!res) return;
+
+    QString why;
+    CHECK(!read_zone(res, "", &why) && !why.isEmpty());
+    why.clear();
+    CHECK(!read_zone(res, "01_Live_Maps/no_such.luz", &why) && !why.isEmpty());
+    const auto gardens = read_zone(res, "01_Live_Maps/Avant_Gardens/nd_avant_gardens.luz", &why);
+    CHECK(gardens && gardens->problems.isEmpty() && gardens->scenes > 20);
+    if (!gardens) return;
+    int spawners = 0;
+    std::set<QString> networks;
+    for (const Placement& p : gardens->placements) {
+        spawners += p.way == Placement::Way::Spawner;
+        if (p.way == Placement::Way::Network) networks.insert(p.network);
+    }
+    CHECK(spawners == 302 && networks.size() == 51);
+    size_t places = 0;
+    std::set<QString> kinds, closed;
+    QString last;
+    for (const ZoneObject& o : objects_in(db, names, *gardens)) {
+        places += static_cast<size_t>(o.placed + o.spawners + o.network_places);
+        kinds.insert(o.kind);
+        if (o.kind != last) CHECK(closed.insert(o.kind).second);  // every kind in one piece
+        last = o.kind;
+    }
+    CHECK(places == gardens->placements.size() && kinds.contains("Mission givers") && kinds.contains("Shops") && kinds.contains("Enemies") && kinds.contains("Ways to other zones"));
+
+    int read = 0, broken = 0;
+    std::vector<QString> files;
+    db.query("SELECT DISTINCT zoneName FROM ZoneTable WHERE zoneName<>'';", [&](sqlite3_stmt* s) { files.push_back(db.text(s, 0)); });
+    for (const QString& file : files)
+        if (const auto zone = read_zone(res, file, &why)) {
+            ++read;
+            broken += static_cast<int>(zone->problems.size());
+            for (const QString& p : zone->problems) std::printf("  %s: %s\n", qPrintable(file), qPrintable(p));
+        } else if (!why.contains("is not among")) {
+            std::printf("  %s\n", qPrintable(why));
+            CHECK(false);
+        }
+    std::printf("  %d zones read, %d scenes not\n", read, broken);
+    CHECK(read > 25);
+}
+
 static void test_levels(const char* path) {
     QTemporaryDir dir;
     const std::string copy = dir.filePath("levels.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
@@ -1154,6 +1222,7 @@ int main(int argc, char** argv) {
         test_item_set(argv[1]);
         test_activity(argv[1]);
         test_property(argv[1]);
+        test_zone(argv[1], argc > 2 ? argv[2] : nullptr);
         test_levels(argv[1]);
         test_loot_run(argv[1]);
         test_bulk_lists(argv[1]);

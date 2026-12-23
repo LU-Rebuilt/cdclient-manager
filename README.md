@@ -14,6 +14,9 @@ Qt6-based CDClient database manager for LEGO Universe.
   - **Enemies and other things to smash** have a form: health, faction, how they fight and walk, skills with how often each is used, and drops with their chances
   - **Item sets** have a form: pieces, and the bonus for each number of them, with a minifig wearing the set
   - **Car parts and vehicles**: what each point on a part does to the car
+  - **Zones** have a form: names, players, script, physics, what the summary lists and the loading pictures.
+    "What is there" reads the zone's own files (`.luz` and `.lvl`) and lists the objects in it by kind, with a map.
+    It needs the client's `res` folder, unpacked
   - **Properties** have a form: zone, rent, what they need, the building area as a map, and the ways in
   - **Activities** have a form: players, cost, and what each score gives, with chances and coins
   - Missions and items also have a form: tasks, rewards, NPCs and what is said; or price, skills, look and set

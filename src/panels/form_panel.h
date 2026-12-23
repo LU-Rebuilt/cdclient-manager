@@ -1,5 +1,5 @@
 #pragma once
-// form_panel.h — missions, items, item sets, activities, properties and what can be smashed (enemies first of all) as forms: the fields people work with, grouped and named,
+// form_panel.h — missions, items, item sets, activities, properties, zones and what can be smashed (enemies first of all) as forms: the fields people work with, grouped and named,
 // with lists of names instead of numbers. "All columns" beside it has everything else.
 
 #include "core/editor.h"
@@ -48,6 +48,9 @@ public:
     bool own_bonus(int pieces);                   // a copy of one that other sets have too
     // Activities
     bool add_reward();  // like the one with the highest score, one point above it
+    // Zones
+    bool add_summary();      // one more line of its summary
+    bool add_loading_tip();  // a loading picture of its own
     // The set worn: the first piece for every slot
     std::vector<qlonglong> outfit() const;
 
@@ -67,6 +70,7 @@ private:
     void build_set();
     void build_activity();
     void build_property();
+    void build_zone();
     void build_car_part(int64_t registry, qlonglong id, int users);
     void build_vehicle();
     QWidget* best_items(const Place& matrix);

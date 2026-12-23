@@ -36,6 +36,9 @@ const std::vector<PhraseKind>& phrase_kinds() {
         {"Preconditions", "FailureReason", "Shown when not met", true},
         {"ZoneTable", "DisplayDescription", "Name", false},
         {"ZoneTable", "summary", "Summary", true},
+        {"ZoneLoadingTips", "title", "Title", false},
+        {"ZoneLoadingTips", "tip1", "Text 1", true},
+        {"ZoneLoadingTips", "tip2", "Text 2", true},
         {"PropertyTemplate", "name", "Name", false},
         {"PropertyTemplate", "description", "Description", true},
     };

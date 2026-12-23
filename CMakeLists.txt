@@ -95,6 +95,8 @@ add_executable(cdclient_manager
     src/core/bulk.cpp                           src/core/bulk.h
     src/panels/bulk_dialog.cpp                  src/panels/bulk_dialog.h
     src/core/mission_graph.cpp                  src/core/mission_graph.h
+    src/core/zone_files.cpp                     src/core/zone_files.h
+    src/panels/zone_view.cpp                    src/panels/zone_view.h
     # Panels: top-level tab widgets
     src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
     src/panels/patch_log_panel.cpp              src/panels/patch_log_panel.h
@@ -192,6 +194,8 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/bulk.cpp
         src/panels/bulk_dialog.cpp                  src/panels/bulk_dialog.h
         src/core/mission_graph.cpp
+        src/core/zone_files.cpp
+        src/panels/zone_view.cpp                    src/panels/zone_view.h
         src/panels/sources_view.cpp                 src/panels/sources_view.h
         src/panels/chain_view.cpp                   src/panels/chain_view.h
         src/panels/lists_panel.cpp                  src/panels/lists_panel.h
