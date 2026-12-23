@@ -92,7 +92,13 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     connect(form_, &FormPanel::open_record, this, &RecordPanel::open);
     connect(form_, &FormPanel::separate_component, this, [this](int64_t registry) { separate_component(registry); });
     views_ = new QTabWidget;
-    views_->addTab(form_, "Form");
+    beside_form_ = new PreviewView(db_);
+    form_page_ = new QSplitter(Qt::Horizontal);
+    form_page_->addWidget(form_);
+    form_page_->addWidget(beside_form_);
+    form_page_->setSizes({640, 360});
+    form_page_->setStretchFactor(0, 1);
+    views_->addTab(form_page_, "Form");
     views_->addTab(tree_, "All columns");
     sources_ = new SourcesView(db_, names_);
     chain_ = new ChainView(db_, names_);
@@ -423,6 +429,11 @@ void RecordPanel::ask_npc() {
 void RecordPanel::fill_view() {
     if (views_->currentWidget() == sources_) sources_->show_item(key_);
     if (views_->currentWidget() == preview_) preview_->show_object(key_);
+    if (views_->currentWidget() == form_page_) {
+        const bool object = std::string(kind().table) == "Objects";
+        beside_form_->setVisible(object);
+        if (object) beside_form_->show_object(key_);
+    }
     if (views_->currentWidget() == chain_) chain_->show_mission(key_);
 }
 

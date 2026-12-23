@@ -20,6 +20,7 @@
 #include "loot/vendor_panel.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -479,7 +480,9 @@ static void test_records(const QString& path) {
 
     // The mission's form
     FormPanel* form = panel.form();
-    CHECK(form->can_show("Missions", new_mission) && !form->can_show("Objects", 1));
+    const qlonglong plain = one(db, "SELECT id FROM Objects WHERE id NOT IN (SELECT id FROM ComponentsRegistry WHERE component_type IN (7,11)) LIMIT 1").toLongLong();
+    CHECK(form->can_show("Missions", new_mission) && plain > 0 && !form->can_show("Objects", plain));
+    CHECK(form->can_show("Objects", 1));  // the player can be smashed
     const int tasks = one(db, "SELECT count(*) FROM MissionTasks WHERE id=" + std::to_string(new_mission)).toInt();
     CHECK(form->add_task(11));
     CHECK(one(db, "SELECT count(*) FROM MissionTasks WHERE id=" + std::to_string(new_mission)).toInt() == tasks + 1);
@@ -685,7 +688,7 @@ static void test_npc(const char* path) {
     plan.name = "Test NPC";
     plan.skills = {1};
     plan.shop = NpcPlan::Shop{44};
-    plan.missions = {{308, true, true}, {1289, true, false}};  // 1289 has no giver
+    plan.missions = {{308, true, true}, {2048, true, false}};  // 2048 has no giver
     plan.server_script = "scripts\\test.lua";
     CHECK(panel.add_npc(plan));
     const std::string id = std::to_string(panel.current());
@@ -696,7 +699,7 @@ static void test_npc(const char* path) {
                                       {17, "InventoryComponent"}, {35, "MinifigComponent"}, {73, "MissionNPCComponent"}})
         CHECK(one(db, std::string("SELECT count(*)>0 FROM ") + table + " WHERE id=(SELECT component_id FROM ComponentsRegistry WHERE id=" + id +
                           " AND component_type=" + std::to_string(type) + ")") == "1");
-    CHECK(one(db, "SELECT offer_objectID FROM Missions WHERE id=1289").toString().toStdString() == id);
+    CHECK(one(db, "SELECT offer_objectID FROM Missions WHERE id=2048").toString().toStdString() == id);
     CHECK(one(db, "SELECT offer_objectID FROM Missions WHERE id=308") == one(before, "SELECT offer_objectID FROM Missions WHERE id=308"));
     NpcPlan again;
     CHECK(copy_looks(db, panel.current(), again) && again.wears == plan.wears && again.chest == plan.chest && again.mouth == plan.mouth);
@@ -705,6 +708,56 @@ static void test_npc(const char* path) {
     // One mistake, and nothing is written.
     plan.missions.push_back({99999999});
     CHECK(!panel.add_npc(plan) && compare(db, original).empty());
+}
+
+static void test_enemy(const char* path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("enemy.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    FormPanel form(editor, names);
+    // Every enemy, and that only looking changes nothing
+    int shown = 0;
+    std::vector<qlonglong> enemies;
+    db.query("SELECT id FROM Objects WHERE type='Enemies';", [&](sqlite3_stmt* s) { enemies.push_back(sqlite3_column_int64(s, 0)); });
+    for (qlonglong id : enemies)
+        if (form.can_show("Objects", id)) {
+            form.show_record("Objects", id);
+            ++shown;
+        }
+    std::printf("  %d of %zu enemies have a form\n", shown, enemies.size());
+    CHECK(shown > 240 && undo.count() == 0 && compare(db, original).empty());
+
+    // What it drops is the other side of where an item comes from.
+    const qlonglong boss = 12591, blade = 7068;  // Kinga Hurl, Worthy Force Blade
+    const qlonglong matrix = one(db, "SELECT d.LootMatrixIndex FROM ComponentsRegistry c JOIN DestructibleComponent d ON d.id=c.component_id WHERE c.component_type=7 AND c.id=12591").toLongLong();
+    double here = -1, there = -2;
+    for (const auto& [lot, chance] : contents_of(db, matrix)) if (lot == blade) here = chance;
+    for (const ItemSource& s : item_sources(db, blade)) if (s.table == "Objects" && s.key == boss) there = s.chance;
+    CHECK(here > 0 && std::abs(here - there) < 1e-9);
+    CHECK(chance_text(0.09375) == "9.38 %" && chance_text(0.00001) == "under 0.01 %" && chance_text(1) == "100.0 %" && chance_text(0) == "0.00 %");
+
+    // The faction is in two columns; a passive one learns to fight and walk.
+    form.show_record("Objects", boss);
+    QComboBox* faction = nullptr;
+    for (auto* box : form.findChildren<QComboBox*>()) if (box->findText("6  Smashable") >= 0) faction = box;
+    CHECK(faction && faction->currentData().toInt() == one(db, "SELECT d.faction FROM ComponentsRegistry c JOIN DestructibleComponent d ON d.id=c.component_id WHERE c.component_type=7 AND c.id=12591").toInt());
+    if (faction) emit faction->activated(faction->findText("6  Smashable"));
+    CHECK(one(db, "SELECT d.faction||'|'||d.factionList FROM ComponentsRegistry c JOIN DestructibleComponent d ON d.id=c.component_id WHERE c.component_type=7 AND c.id=12591") == "6|6");
+    const qlonglong still = one(db, "SELECT c.id FROM ComponentsRegistry c JOIN DestructibleComponent d ON d.id=c.component_id WHERE c.component_type=7 AND NOT EXISTS"
+                                    " (SELECT 1 FROM ComponentsRegistry k WHERE k.id=c.id AND k.component_type IN (11,31,60)) LIMIT 1").toLongLong();
+    form.show_record("Objects", still);
+    CHECK(form.add_combat() && form.add_wander());
+    CHECK(one(db, "SELECT count(*) FROM ComponentsRegistry c JOIN BaseCombatAIComponent b ON b.id=c.component_id WHERE c.component_type=60 AND c.id=" + std::to_string(still)) == "1");
+    CHECK(one(db, "SELECT count(*) FROM ComponentsRegistry c JOIN MovementAIComponent b ON b.id=c.component_id WHERE c.component_type=31 AND c.id=" + std::to_string(still)) == "1");
+    while (undo.canUndo()) undo.undo();
+    CHECK(compare(db, original).empty());
 }
 
 static void test_lists(const char* path) {
@@ -716,7 +769,7 @@ static void test_lists(const char* path) {
     for (const ListInfo& list : lists()) {
         const ListRows rows = read_list(db, names, list);
         std::printf("  %-26s %6zu rows\n", list.title, rows.rows.size());
-        CHECK(!rows.rows.empty());
+        CHECK(!rows.rows.empty() || list.read);  // no mission may be wrong
         for (const auto& row : rows.rows)
             if (row.size() != rows.columns.size()) { CHECK(!"a row of another length"); break; }
         if (list.chances)
@@ -775,6 +828,7 @@ int main(int argc, char** argv) {
         test_loot(argv[1]);
         test_records(argv[1]);
         test_npc(argv[1]);
+        test_enemy(argv[1]);
         test_lists(argv[1]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
     }

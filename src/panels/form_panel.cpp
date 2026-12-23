@@ -1,11 +1,13 @@
 #include "form_panel.h"
 #include "picker.h"
+#include "core/item_sources.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
 #include <QEvent>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -13,6 +15,7 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <algorithm>
@@ -91,8 +94,8 @@ bool FormPanel::can_show(const std::string& kind_table, qlonglong key) const {
     if (!db_.is_open() || key < 0) return false;
     if (kind_table == "Missions") return rowid_of("Missions", "id", key).has_value();
     if (kind_table != "Objects" || !rowid_of("Objects", "id", key)) return false;
-    const Component item = component_of(db_, key, 11);
-    return item.id > 0 && rowid_of("ItemComponent", "id", item.id);
+    const Component item = component_of(db_, key, 11), smash = component_of(db_, key, 7);
+    return (item.id > 0 && rowid_of("ItemComponent", "id", item.id)) || (smash.id > 0 && rowid_of("DestructibleComponent", "id", smash.id));
 }
 
 void FormPanel::show_record(const std::string& kind_table, qlonglong key) {
@@ -128,7 +131,7 @@ std::string FormPanel::layout_of_rows() const {
         db_.query("SELECT r.id FROM MissionNPCComponent n JOIN ComponentsRegistry r ON r.component_id=n.id AND r.component_type=73 WHERE n.missionID=?;",
                   [&](sqlite3_stmt* s) { out += "n" + std::to_string(sqlite3_column_int(s, 0)); }, {key_});
     } else {
-        for (int type : {2, 11}) {
+        for (int type : {2, 7, 11, 31, 60}) {
             const Component c = component_of(db_, key_, type);
             out += "|c" + std::to_string(c.id) + "u" + std::to_string(c.users);
         }
@@ -143,7 +146,8 @@ void FormPanel::build() {
     page_ = new QWidget;
     new QVBoxLayout(page_);
     if (kind_ == "Missions") build_mission();
-    else build_item();
+    else if (const Component item = component_of(db_, key_, 11); item.id > 0 && rowid_of("ItemComponent", "id", item.id)) build_item();
+    else build_enemy();
     static_cast<QVBoxLayout*>(page_->layout())->addStretch();
     built_ = layout_of_rows();
     setWidget(page_);
@@ -542,6 +546,13 @@ bool FormPanel::add_giver(qlonglong object) {
     });
 }
 
+void FormPanel::share_note(QFormLayout* form, int64_t registry, int users) {
+    if (users < 2) return;
+    auto* note = row_of({new QLabel(QString("Shared with %1 other objects: an edit here changes them too.").arg(users - 1)),
+                         button("Give this one its own copy", [this, registry] { emit separate_component(registry); })});
+    form->addRow(note);
+}
+
 // ---- items ------------------------------------------------------------------
 
 void FormPanel::build_item() {
@@ -550,11 +561,7 @@ void FormPanel::build_item() {
     const auto row = rowid_of("ItemComponent", "id", item.id);
     if (!object || !row) return;
     auto at = [&](const char* column) { return Place{"ItemComponent", *row, column}; };
-    auto shared = [&](QFormLayout* form, const Component& c) {
-        if (c.users < 2) return;
-        form->addRow(row_of({new QLabel(QString("Shared with %1 other objects: an edit here changes them too.").arg(c.users - 1)),
-                             button("Give this one its own copy", [this, c] { emit separate_component(c.registry); })}));
-    };
+    auto shared = [&](QFormLayout* form, const Component& c) { share_note(form, c.registry, c.users); };
 
     auto* form = group("Item");
     add(form, "Name", text(phrase_kind("Objects", "name"), key_));
@@ -613,12 +620,247 @@ void FormPanel::build_item() {
 
 bool FormPanel::add_skill(qlonglong skill) {
     const qlonglong object = key_;
-    return editor_.run("Add skill to item", [&](Batch& b) {
+    return editor_.run("Add skill", [&](Batch& b) {
         b.insert("ObjectSkills", {{"objectTemplate", object}, {"skillID", skill}, {"castOnType", 0}, {"AICombatWeight", 0}});
         // Nearly every object with skills has the skill component (type 9).
         if (component_of(db_, object, 9).registry == 0)
             b.insert("ComponentsRegistry", {{"id", object}, {"component_type", 9}, {"component_id", 0}});
     });
+}
+
+// ---- enemies and other things to smash --------------------------------------
+
+void FormPanel::build_enemy() {
+    const auto object = rowid_of("Objects", "id", key_);
+    const Component smash = component_of(db_, key_, 7), fight = component_of(db_, key_, 60), move = component_of(db_, key_, 31);
+    const auto row = rowid_of("DestructibleComponent", "id", smash.id);
+    if (!object || !row) return;
+    auto at = [&](const char* column) { return Place{"DestructibleComponent", *row, column}; };
+    auto pair = [&](const QString& a, QWidget* x, const QString& b, QWidget* y) { return row_of({new QLabel(a), x, new QLabel(b), y}); };
+
+    auto* form = group("Object");
+    add(form, "Name", text(phrase_kind("Objects", "name"), key_));
+    add(form, "Name in the database", line({"Objects", *object, "name"}));
+    add(form, "Type", suggestions({"Objects", *object, "type"}));
+    add(form, "", flag({"Objects", *object, "nametag"}, "Shows its name over its head"));
+
+    form = group("Health and faction");
+    share_note(form, smash.registry, smash.users);
+    add(form, "Health", line(at("life")));
+    add(form, "Armor", line(at("armor")));
+    add(form, "Imagination", line(at("imagination")));
+    add(form, "Level", line(at("level"), "Also decides how many coins it drops"));
+    add(form, "Faction", faction(at("faction")));
+    add(form, "When it dies", choice(at("death_behavior"), {{0, "It goes after 12 seconds"}, {2, "It goes at once"}, {1, "It stays"}, {-1, "It does not die"}}));
+    add(form, "", row_of({flag(at("isSmashable"), "Can be smashed"), flag(at("isnpc"), "Is an NPC")}));
+    add(form, "Order as a target", line(at("attack_priority"), "For skills that choose by it: the lowest number first. Most have 1"));
+
+    const auto ai = fight.id > 0 ? rowid_of("BaseCombatAIComponent", "id", fight.id) : std::nullopt;
+    if (ai) {
+        auto ai_at = [&](const char* column) { return Place{"BaseCombatAIComponent", *ai, column}; };
+        form = group("How it fights");
+        share_note(form, fight.registry, fight.users);
+        // Names and roles as in LEGO's own tables
+        add(form, "Behavior", choice(ai_at("behaviorType"), {{0, "Passive"}, {1, "Aggressive"}, {2, "Turret, passive"}, {3, "Turret, aggressive"}}));
+        Choices roles;
+        if (db_.has_table("AICombatRoles"))
+            db_.query("SELECT r.id, r.preferredRole, r.specificMinRange, r.specificMaxRange, (SELECT c.id FROM BaseCombatAIComponent b JOIN ComponentsRegistry c"
+                      " ON c.component_id=b.id AND +c.component_type=60 WHERE b.combatRole=r.id LIMIT 1) FROM AICombatRoles r ORDER BY r.id;",
+                      [&](sqlite3_stmt* s) {
+                          const int role = sqlite3_column_int(s, 1);
+                          QString name = QString("%1  %2").arg(sqlite3_column_int(s, 0)).arg(role == 0 ? "melee" : role == 1 ? "ranged" : "support");
+                          if (sqlite3_column_type(s, 3) != SQLITE_NULL)
+                              name += QString(", %1 to %2 away").arg(DbManager::display(db_.value(s, 2)), DbManager::display(db_.value(s, 3)));
+                          if (const qlonglong user = sqlite3_column_int64(s, 4); user > 0) name += ", as " + names_.name("Objects", user);
+                          roles.emplace_back(db_.value(s, 0), name);
+                      });
+        add(form, "Role", choice(ai_at("combatRole"), roles));
+        add(form, "Notices players within", line(ai_at("aggroRadius")));
+        add(form, "Stays within", pair("gives up at", line(ai_at("softTetherRadius")), "never farther than", line(ai_at("hardTetherRadius"))));
+        add(form, "Speed", pair("in pursuit", line(ai_at("pursuitSpeed")), "going back", line(ai_at("tetherSpeed"))));
+        add(form, "Seconds", pair("before it starts", line(ai_at("combatStartDelay")), "after it appears", line(ai_at("spawnTimer"))));
+        add(form, "Between attacks", pair("from", line(ai_at("minRoundLength")), "to", line(ai_at("maxRoundLength"))));
+    } else {
+        page_->layout()->addWidget(row_of({new QLabel("It does not fight."), button("Let it fight", [this] { add_combat(); })}));
+    }
+
+    form = group("Skills");
+    for (int64_t skill : rowids_of("ObjectSkills", "objectTemplate", key_)) {
+        auto* weight = line({"ObjectSkills", skill, "AICombatWeight"}, "How often it picks this one, against the weights of the others");
+        weight->setFixedWidth(60);
+        auto* one = row_of({reference({"ObjectSkills", skill, "skillID"}, "SkillBehavior", "skillID"), new QLabel("weight"), weight,
+                            button("Remove", [this, skill] { editor_.remove("ObjectSkills", {skill}); })});
+        static_cast<QHBoxLayout*>(one->layout())->setStretch(0, 1);
+        form->addRow(one);
+    }
+    form->addRow(skill_shares());
+    form->addRow(button("Add skill…", [this] {
+        if (const auto skill = pick(this, names_, "SkillBehavior", "skillID")) add_skill(*skill);
+    }));
+
+    form = group("Drops");
+    add(form, "Loot matrix", line(at("LootMatrixIndex"), "Which items: see Loot & Vendors"));
+    form->addRow(drops(at("LootMatrixIndex")));
+    add(form, "Coins", row_of({line(at("CurrencyIndex"), "CurrencyTable.currencyIndex"), coins(at("CurrencyIndex"), at("level"))}));
+
+    if (const auto walk = move.id > 0 ? rowid_of("MovementAIComponent", "id", move.id) : std::nullopt) {
+        auto walk_at = [&](const char* column) { return Place{"MovementAIComponent", *walk, column}; };
+        form = group("How it walks around");
+        share_note(form, move.registry, move.users);
+        add(form, "Kind", suggestions(walk_at("MovementType")));
+        add(form, "Goes in % of the cases", line(walk_at("WanderChance")));
+        add(form, "Rests for seconds", pair("from", line(walk_at("WanderDelayMin")), "to", line(walk_at("WanderDelayMax"))));
+        add(form, "Speed", line(walk_at("WanderSpeed")));
+        add(form, "Within", line(walk_at("WanderRadius")));
+    } else if (ai) {
+        page_->layout()->addWidget(row_of({new QLabel("It stands where it is placed."), button("Let it walk around", [this] { add_wander(); })}));
+    }
+}
+
+QWidget* FormPanel::faction(const Place& p) {
+    auto* box = new QuietCombo;
+    box->addItem("-1  none", -1);
+    if (db_.has_table("Factions"))
+        db_.query("SELECT DISTINCT faction FROM Factions ORDER BY faction;", [&](sqlite3_stmt* s) {
+            const int id = sqlite3_column_int(s, 0);
+            box->addItem(QString("%1  %2").arg(id).arg(faction_name(id)), id);
+        });
+    auto* against = new QLabel;
+    against->setWordWrap(true);
+    against->setStyleSheet("color: gray;");
+    auto refresh = [=, this] {
+        const QSignalBlocker block(box);
+        // The game goes by factionList, which can hold several.
+        const QString text = stored({p.table, p.rowid, "factionList"}).toString().trimmed();
+        const QVariant now = text.isEmpty() ? stored(p) : QVariant(text);
+        bool one = false;
+        const int number = now.toString().toInt(&one);
+        int row = one ? box->findData(number) : -1;
+        if (row < 0) {
+            box->addItem(now.isValid() ? now.toString() : "not set", now);
+            row = box->count() - 1;
+        }
+        box->setCurrentIndex(row);
+        QStringList enemies;
+        for (const QString& mine : now.toString().split(',', Qt::SkipEmptyParts))
+            for (const QString& other : db_.first("SELECT enemyList FROM Factions WHERE faction=? LIMIT 1;", {mine.toInt()}).toString().split(',', Qt::SkipEmptyParts)) {
+                const QString name = faction_name(other.toInt()), shown = name.isEmpty() ? other.trimmed() : name;
+                if (!enemies.contains(shown)) enemies << shown;
+            }
+        against->setText(enemies.isEmpty() ? "" : "Attacks: " + enemies.join(", "));
+        against->setVisible(!enemies.isEmpty());
+    };
+    refresh();
+    refresh_.push_back(refresh);
+    // The game's rows have the same number in both columns.
+    connect(box, &QComboBox::activated, this, [=, this](int i) {
+        const QVariant value = box->itemData(i);
+        if (value.toString() == stored({p.table, p.rowid, "factionList"}).toString() && value == stored(p)) return;
+        editor_.run("Faction", [&](Batch& b) {
+            b.set(p.table, p.rowid, "faction", value.toString().contains(',') ? QVariant(value.toString().section(',', 0, 0).toInt()) : value);
+            b.set(p.table, p.rowid, "factionList", value.toString());
+        });
+    });
+    auto* both = new QWidget;
+    auto* layout = new QVBoxLayout(both);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(box);
+    layout->addWidget(against);
+    return both;
+}
+
+QWidget* FormPanel::skill_shares() {
+    auto* label = new QLabel;
+    label->setWordWrap(true);
+    label->setStyleSheet("color: gray;");
+    auto refresh = [=, this] {
+        struct Skill { qlonglong id; int weight; QVariant cooldown; };
+        std::vector<Skill> skills;
+        int all = 0;
+        db_.query("SELECT s.skillID, s.AICombatWeight, (SELECT cooldown FROM SkillBehavior WHERE skillID=s.skillID LIMIT 1) FROM ObjectSkills s WHERE s.objectTemplate=? ORDER BY s.rowid;",
+                  [&](sqlite3_stmt* s) {
+                      skills.push_back({sqlite3_column_int64(s, 0), std::max(sqlite3_column_int(s, 1), 0), db_.value(s, 2)});
+                      all += skills.back().weight;
+                  }, {key_});
+        QStringList out;
+        for (const Skill& s : skills)
+            out << QString("%1: %2 %, again after %3 s").arg(s.id).arg(all > 0 ? qRound(100.0 * s.weight / all) : 0).arg(DbManager::display(s.cooldown.isValid() ? s.cooldown : QVariant(0)));
+        label->setText(out.join("  ·  "));
+        label->setVisible(all > 0);
+    };
+    refresh();
+    refresh_.push_back(refresh);
+    return label;
+}
+
+QWidget* FormPanel::drops(const Place& matrix) {
+    auto* tree = new QTreeWidget;
+    tree->setHeaderLabels({"Item", "Chance", "Number"});
+    tree->setRootIsDecorated(false);
+    tree->setFixedHeight(190);
+    tree->header()->setStretchLastSection(false);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree->headerItem()->setToolTip(1, "Of at least one, each time. The game's server is not public: this is how DarkflameServer draws loot.");
+    connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) { emit open_record("Objects", item->data(2, Qt::DisplayRole).toLongLong()); });
+    auto refresh = [=, this] {
+        const QVariant index = stored(matrix);
+        tree->clear();
+        const auto items = index.toLongLong() > 0 ? contents_of(db_, index.toLongLong()) : std::vector<std::pair<qlonglong, double>>();
+        for (const auto& [lot, chance] : items) {
+            auto* item = new QTreeWidgetItem(tree, {names_.name("Objects", lot), chance_text(chance)});
+            item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+            item->setData(2, Qt::DisplayRole, lot);
+        }
+        tree->setVisible(!items.empty());
+    };
+    refresh();
+    refresh_.push_back(refresh);
+    return tree;
+}
+
+QWidget* FormPanel::coins(const Place& index, const Place& level) {
+    auto* label = new QLabel;
+    auto refresh = [=, this] {
+        QString text;
+        if (const qlonglong table = stored(index).toLongLong(); table > 0) {
+            text = "no such table";
+            // The row of its own level, else of level 1
+            db_.query("SELECT minvalue, maxvalue FROM CurrencyTable WHERE currencyIndex=? AND npcminlevel IN (?,1) ORDER BY npcminlevel=1 LIMIT 1;",
+                      [&](sqlite3_stmt* s) { text = QString("%1 to %2 coins").arg(sqlite3_column_int(s, 0)).arg(sqlite3_column_int(s, 1)); },
+                      {table, stored(level).toInt()});
+        }
+        label->setText(text);
+    };
+    refresh();
+    refresh_.push_back(refresh);
+    return label;
+}
+
+bool FormPanel::add_component(int type, const std::string& table, const RowValues& values) {
+    const qlonglong object = key_;
+    return editor_.run("Add to object", [&](Batch& b) {
+        const auto columns = db_.column_names(table);
+        const qlonglong id = db_.first("SELECT COALESCE(MAX(id),0)+1 FROM " + DbManager::quoted(table) + ";").toLongLong();
+        RowValues row{{"id", id}};
+        for (const auto& v : values)
+            if (std::find(columns.begin(), columns.end(), v.first) != columns.end()) row.push_back(v);
+        b.insert(table, row);
+        const Component now = component_of(db_, object, type);  // one that leads nowhere
+        if (now.registry) b.set("ComponentsRegistry", now.registry, "component_id", id);
+        else b.insert("ComponentsRegistry", {{"id", object}, {"component_type", type}, {"component_id", id}});
+    });
+}
+
+bool FormPanel::add_combat() {
+    return add_component(60, "BaseCombatAIComponent",
+                         {{"behaviorType", 1}, {"combatRoundLength", 4.0}, {"combatRole", 5}, {"minRoundLength", 3.0}, {"maxRoundLength", 5.0}, {"tetherSpeed", 4.0},
+                          {"pursuitSpeed", 2.0}, {"combatStartDelay", 1.5}, {"softTetherRadius", 75.0}, {"hardTetherRadius", 101.0}, {"spawnTimer", 1.0},
+                          {"tetherEffectID", 6270}, {"ignoreMediator", 1}, {"aggroRadius", 25.0}, {"ignoreStatReset", 0}, {"ignoreParent", 0}});
+}
+
+bool FormPanel::add_wander() {
+    return add_component(31, "MovementAIComponent", {{"MovementType", "Wander"}, {"WanderChance", 90.0}, {"WanderDelayMin", 3.0}, {"WanderDelayMax", 6.0},
+                                                     {"WanderSpeed", 0.5}, {"WanderRadius", 8.0}});
 }
 
 } // namespace cdclient_manager

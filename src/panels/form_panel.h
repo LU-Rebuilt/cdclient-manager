@@ -1,5 +1,5 @@
 #pragma once
-// form_panel.h — missions and items as forms: the fields people work with, grouped and named,
+// form_panel.h — missions, items and what can be smashed (enemies first of all) as forms: the fields people work with, grouped and named,
 // with lists of names instead of numbers. "All columns" beside it has everything else.
 
 #include "core/editor.h"
@@ -38,6 +38,9 @@ public:
     bool add_giver(qlonglong object);  // the object offers and accepts the mission
     // Items
     bool add_skill(qlonglong skill);
+    // Enemies: a component they lack, with a row like that of most enemies
+    bool add_combat();
+    bool add_wander();
 
 signals:
     void open_record(const std::string& kind_table, qlonglong key);
@@ -50,6 +53,13 @@ private:
     void build();
     void build_mission();
     void build_item();
+    void build_enemy();
+    void share_note(QFormLayout* form, int64_t registry, int users);
+    QWidget* faction(const Place& p);
+    QWidget* skill_shares();
+    QWidget* drops(const Place& matrix);
+    QWidget* coins(const Place& index, const Place& level);
+    bool add_component(int type, const std::string& table, const RowValues& values);
     std::string layout_of_rows() const;  // when it changes, the form is built again
 
     QFormLayout* group(const QString& title);

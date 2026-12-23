@@ -1,7 +1,7 @@
 #pragma once
 // npc.h — makes a whole minifig NPC in one step: the object, its looks, clothes, collision,
 // health, skills, shop, missions and script. The order is that of LEGO's own NPC tool (the
-// NPCCreate_ procedures of its database); values not asked for are the usual ones of the 152
+// NPCCreate_ procedures of its database); values not asked for are the usual ones of the 148
 // minifigs that give missions in 1.10.64.
 
 #include "editor.h"

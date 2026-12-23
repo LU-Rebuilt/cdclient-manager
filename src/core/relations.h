@@ -25,6 +25,10 @@ struct ComponentType { int type; const char *name, *table, *key; };
 const std::vector<ComponentType>& component_types();
 const ComponentType* component_type(int type);
 
+// Factions have no names in the client's database. These are LEGO's own notes, shortened; empty
+// for the others.
+const char* faction_name(int faction);
+
 // The names of things: from the row itself, or from the client's locale.xml when loaded.
 class Names {
 public:

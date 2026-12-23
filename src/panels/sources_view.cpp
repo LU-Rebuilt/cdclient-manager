@@ -42,8 +42,7 @@ void SourcesView::show_item(qlonglong lot) {
         const QString name = s.table.empty() ? QString() : names_.name(s.table, s.key);
         item->setText(0, !name.isEmpty() ? name : s.table.empty() ? s.detail : s.table == "Objects" ? QString("Object %1, without a name or not there").arg(s.key) : s.table == "Activities" ? QString("Activity %1").arg(s.key) : QString("Mission %1").arg(s.key));
         if (s.chance >= 0) {
-            const double percent = s.chance * 100;
-            item->setText(1, percent > 0 && percent < 0.01 ? "under 0.01 %" : QString::number(percent, 'f', percent < 10 ? 2 : 1) + " %");
+            item->setText(1, chance_text(s.chance));
             item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         }
         if (!s.table.empty()) {
