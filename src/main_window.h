@@ -5,6 +5,7 @@
 #include "core/relations.h"
 #include "panels/record_panel.h"
 #include "panels/review_panel.h"
+#include "panels/lists_panel.h"
 #include "panels/table_view_panel.h"
 #include "panels/patch_log_panel.h"
 #include "panels/schema_diagram_panel.h"
@@ -56,6 +57,7 @@ private:
     QTabWidget*          tabs_;
     TableViewPanel*      table_panel_;
     RecordPanel*         record_panel_;
+    ListsPanel*          lists_panel_;
     ReviewPanel*         review_panel_;
     PatchLogPanel*       patch_panel_;
     SchemaDiagramPanel*  diagram_panel_;

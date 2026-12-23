@@ -5,7 +5,10 @@
 #include "core/editor.h"
 #include "core/relations.h"
 
+#include "chain_view.h"
+#include "core/npc.h"
 #include "form_panel.h"
+#include "sources_view.h"
 
 #include <QComboBox>
 #include <QLabel>
@@ -26,6 +29,9 @@ public:
     void reload();
     // kind: the table of the thing, e.g. "Objects".
     void show_record(const std::string& kind_table, qlonglong key);
+    // Show it here if it is one of the kinds above, else ask for its row in the tables.
+    void open(const std::string& table, qlonglong key);
+    static bool shows(const std::string& table);
     qlonglong current() const { return key_; }
     FormPanel* form() const { return form_; }
     // After another locale.xml was loaded.
@@ -34,6 +40,8 @@ public:
     // A copy of the open one under a new number, with the rows that belong to it alone.
     // Components are shared with the original unless own_components. Returns whether it worked.
     bool duplicate(qlonglong new_key, bool own_components);
+    // A new minifig NPC; it is then shown.
+    bool add_npc(const NpcPlan& plan);
     // A component with a new row of its own where the type has a table.
     bool add_component(int type);
     // Give this object its own copy of a component that others use too.
@@ -57,12 +65,14 @@ private:
 
     void fill_list();
     void show_current();
+    void fill_view();  // the tabs that are only filled when looked at
     void add_section(const QString& title, const std::string& table, const std::string& where,
                      const RowValues& new_row, int64_t registry_rowid = -1);
     std::vector<std::pair<std::string, qlonglong>> texts_of() const;
     void add_texts(const std::vector<std::pair<std::string, qlonglong>>& rows);
     void item_edited(QTreeWidgetItem* item, int column);
     void context_menu(const QPoint& pos);
+    void ask_npc();
     void ask_duplicate();
     void ask_component();
     void remove_record();
@@ -73,7 +83,7 @@ private:
     Names& names_;
     qlonglong key_ = -1;
     bool filling_ = false;
-    bool prefer_form_ = true;  // the view last chosen, for records that have both
+    int view_ = 0;  // the tab last chosen, for records that have it
 
     QComboBox* kind_box_;
     QLineEdit* search_;
@@ -83,7 +93,9 @@ private:
     QTabWidget* views_;
     FormPanel* form_;
     QTreeWidget* tree_;
-    QPushButton *duplicate_, *add_component_, *delete_;
+    SourcesView* sources_;
+    ChainView* chain_;
+    QPushButton *new_npc_, *duplicate_, *add_component_, *delete_;
 };
 
 } // namespace cdclient_manager

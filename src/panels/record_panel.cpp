@@ -1,4 +1,5 @@
 #include "record_panel.h"
+#include "npc_dialog.h"
 #include "picker.h"
 
 #include <QCheckBox>
@@ -88,21 +89,19 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     connect(tree_, &QTreeWidget::customContextMenuRequested, this, &RecordPanel::context_menu);
 
     form_ = new FormPanel(editor_, names_);
-    connect(form_, &FormPanel::open_record, this, [this](const std::string& table, qlonglong key) {
-        for (const Kind& k : kinds())
-            if (table == k.table) return show_record(table, key);
-        for (const Relation& r : relations())
-            if (table == r.parent) {
-                const QVariant row = db_.first("SELECT rowid FROM " + DbManager::quoted(table) + " WHERE " + DbManager::quoted(r.parent_column) + "=? LIMIT 1;", {key});
-                if (row.isValid()) emit go_to_row(table, row.toLongLong());
-                return;
-            }
-    });
+    connect(form_, &FormPanel::open_record, this, &RecordPanel::open);
     connect(form_, &FormPanel::separate_component, this, [this](int64_t registry) { separate_component(registry); });
     views_ = new QTabWidget;
     views_->addTab(form_, "Form");
     views_->addTab(tree_, "All columns");
-    connect(views_, &QTabWidget::tabBarClicked, this, [this](int i) { if (i >= 0) prefer_form_ = i == 0; });
+    sources_ = new SourcesView(db_, names_);
+    chain_ = new ChainView(db_, names_);
+    views_->addTab(sources_, "Where from");
+    views_->addTab(chain_, "Chain");
+    connect(sources_, &SourcesView::open_record, this, &RecordPanel::open);
+    connect(chain_, &ChainView::open_record, this, &RecordPanel::open);
+    connect(views_, &QTabWidget::tabBarClicked, this, [this](int i) { if (i >= 0) view_ = i; });
+    connect(views_, &QTabWidget::currentChanged, this, &RecordPanel::fill_view);
     language_ = new QComboBox;
     language_->setToolTip("Language of the game text");
     language_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -112,6 +111,8 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
         show_current();
     });
 
+    new_npc_ = new QPushButton("New NPC…");
+    connect(new_npc_, &QPushButton::clicked, this, &RecordPanel::ask_npc);
     duplicate_ = new QPushButton("Duplicate…");
     add_component_ = new QPushButton("Add component…");
     delete_ = new QPushButton("Delete");
@@ -131,6 +132,7 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     auto* top = new QHBoxLayout;
     top->addWidget(title_, 1);
     top->addWidget(language_);
+    top->addWidget(new_npc_);
     top->addWidget(add_component_);
     top->addWidget(duplicate_);
     top->addWidget(delete_);
@@ -192,6 +194,20 @@ void RecordPanel::fill_list() {
         }
     }
     filling_ = false;
+}
+
+bool RecordPanel::shows(const std::string& table) {
+    return std::any_of(kinds().begin(), kinds().end(), [&](const Kind& k) { return table == k.table; });
+}
+
+void RecordPanel::open(const std::string& table, qlonglong key) {
+    if (shows(table)) return show_record(table, key);
+    for (const Relation& r : relations())
+        if (table == r.parent) {
+            const QVariant row = db_.first("SELECT rowid FROM " + DbManager::quoted(table) + " WHERE " + DbManager::quoted(r.parent_column) + "=? LIMIT 1;", {key});
+            if (row.isValid()) emit go_to_row(table, row.toLongLong());
+            return;
+        }
 }
 
 void RecordPanel::show_record(const std::string& kind_table, qlonglong key) {
@@ -317,8 +333,16 @@ void RecordPanel::show_current() {
     const bool has_form = form_->can_show(kind().table, key_);
     if (has_form) form_->show_record(kind().table, key_);
     else form_->clear();
-    views_->setTabVisible(0, has_form);
-    views_->setCurrentIndex(has_form && prefer_form_ ? 0 : 1);
+    {
+        const QSignalBlocker block(views_);
+        const std::string table = kind().table;
+        const bool open_one = db_.is_open() && key_ >= 0;
+        views_->setTabVisible(0, has_form);
+        views_->setTabVisible(2, open_one && table == "Objects");
+        views_->setTabVisible(3, open_one && table == "Missions");
+        views_->setCurrentIndex(views_->isTabVisible(view_) ? view_ : has_form ? 0 : 1);
+    }
+    fill_view();
 
     // Keep what is open and where the view is.
     QSet<QString> closed;
@@ -332,6 +356,8 @@ void RecordPanel::show_current() {
     const bool objects = std::string(k.table) == "Objects";
     const bool open = db_.is_open() && key_ >= 0;
     add_component_->setVisible(objects);
+    new_npc_->setVisible(objects);
+    new_npc_->setEnabled(db_.is_open());
     for (auto* b : {duplicate_, add_component_, delete_}) b->setEnabled(open);
     if (!open) {
         title_->setText("Choose something on the left");
@@ -373,6 +399,27 @@ void RecordPanel::show_current() {
         if (closed.contains(tree_->topLevelItem(i)->text(0))) tree_->topLevelItem(i)->setExpanded(false);
     tree_->verticalScrollBar()->setValue(scroll);
     filling_ = false;
+}
+
+bool RecordPanel::add_npc(const NpcPlan& plan) {
+    qlonglong made = -1;
+    if (!editor_.run("New NPC " + plan.name, [&](Batch& b) { made = create_npc(b, plan); })) return false;
+    fill_list();
+    show_record("Objects", made);
+    emit status_message(QString("Made object %1. Place it in a zone with the zone tools.").arg(made));
+    return true;
+}
+
+void RecordPanel::ask_npc() {
+    NpcDialog dialog(db_, names_, this);
+    dialog.look_like(key_);  // the open one, if it is a minifig
+    while (dialog.exec() == QDialog::Accepted)
+        if (add_npc(dialog.plan())) return;  // else it stays, with what was typed
+}
+
+void RecordPanel::fill_view() {
+    if (views_->currentWidget() == sources_) sources_->show_item(key_);
+    if (views_->currentWidget() == chain_) chain_->show_mission(key_);
 }
 
 void RecordPanel::item_edited(QTreeWidgetItem* item, int column) {

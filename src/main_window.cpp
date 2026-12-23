@@ -27,6 +27,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     tabs_          = new QTabWidget;
     table_panel_   = new TableViewPanel(*editor_, names_, this);
     record_panel_  = new RecordPanel(*editor_, names_, this);
+    lists_panel_   = new ListsPanel(*editor_, names_, this);
     review_panel_  = new ReviewPanel(*editor_, names_, this);
     patch_panel_   = new PatchLogPanel(db_, this);
     diagram_panel_ = new SchemaDiagramPanel(db_, this);
@@ -34,6 +35,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     skill_panel_   = new SkillEditorPanel(this);
 
     tabs_->addTab(record_panel_,  "Objects && Missions");
+    tabs_->addTab(lists_panel_,   "Lists");
     tabs_->addTab(table_panel_,   "Tables");
     tabs_->addTab(loot_panel_,    "Loot && Vendors");
     tabs_->addTab(skill_panel_,   "Skill Editor");
@@ -50,6 +52,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(patch_panel_,   &PatchLogPanel::patches_applied,   this, &MainWindow::on_patches_applied);
     connect(diagram_panel_, &SchemaDiagramPanel::table_activated, this, &MainWindow::on_diagram_table_activated);
     connect(record_panel_, &RecordPanel::status_message, this, &MainWindow::on_status_message);
+    connect(lists_panel_, &ListsPanel::status_message, this, &MainWindow::on_status_message);
+    connect(lists_panel_, &ListsPanel::open_record, this, [this](const std::string& table, qlonglong key) {
+        if (RecordPanel::shows(table)) tabs_->setCurrentWidget(record_panel_);
+        record_panel_->open(table, key);
+    });
     connect(review_panel_, &ReviewPanel::status_message, this, &MainWindow::on_status_message);
     connect(record_panel_, &RecordPanel::go_to_row, this, &MainWindow::go_to_row);
     connect(review_panel_, &ReviewPanel::go_to_row, this, &MainWindow::go_to_row);
@@ -176,6 +183,7 @@ void MainWindow::open_database(const std::string& chosen) {
     patch_panel_->refresh();
     auto_register_fk_patches();
     record_panel_->reload();
+    lists_panel_->reload();
     review_panel_->set_backup(backup);
     diagram_panel_->reload();
     loot_panel_->reload();
@@ -214,6 +222,7 @@ void MainWindow::load_locale() {
         undo_stack_->clear();  // its text edits were in the other file
         QSettings().setValue("locale", path);
         record_panel_->reload();
+        lists_panel_->reload();
     } catch (const DbError& e) {
         show_error(QString::fromUtf8(e.what()));
     }

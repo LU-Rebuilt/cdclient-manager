@@ -1,0 +1,22 @@
+#pragma once
+// item_sources.h — where players get an item: who drops or sells it, which mission, activity or
+// level gives it. Scripts can give items too; the database does not show that.
+
+#include "relations.h"
+
+namespace cdclient_manager {
+
+struct ItemSource {
+    QString how;        // the group: "Smashing", "Shops", ...
+    std::string table;  // whose record it is, with its number; empty if it has none
+    qlonglong key = 0;
+    QString detail;     // e.g. "2 of them, one of 3 to choose from"
+    double chance = -1; // of at least one, 0 to 1; below 0: not a matter of chance
+};
+// The likeliest first within each group. A table this version lacks is left out.
+std::vector<ItemSource> item_sources(DbManager& db, qlonglong lot);
+
+// The chance that one roll of each loot matrix gives the item, for those that can.
+std::map<qlonglong, double> matrices_with(DbManager& db, qlonglong lot);
+
+} // namespace cdclient_manager

@@ -6,6 +6,10 @@
 #include "compare.h"
 #include "fdb_files.h"
 #include "table_model.h"
+#include "item_sources.h"
+#include "lists.h"
+#include "mission_graph.h"
+#include "panels/lists_panel.h"
 #include "panels/record_panel.h"
 #include "panels/review_panel.h"
 #include "panels/table_view_panel.h"
@@ -17,11 +21,13 @@
 #include <QApplication>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QTreeWidget>
 #include <QTemporaryDir>
 #include <QFile>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 using namespace cdclient_manager;
@@ -567,6 +573,150 @@ static void test_records(const QString& path) {
     std::printf("%d broken references\n", problems);
 }
 
+static void test_chances() {
+    auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+    // Half the draws are rarity 1, 30 % rarity 2, the rest 3, which no item has: then it is a 2.
+    const auto c = draw_chances({1, 2, 1, 2}, {{1.0, 3}, {0.5, 1}, {0.8, 2}});
+    CHECK(near(c[0], 0.25) && near(c[2], 0.25) && near(c[1], 0.25) && near(c[3], 0.25));
+    CHECK(near(draw_chances({1}, {})[0], 1));    // without a rarity table everything is rarity 1
+    CHECK(near(draw_chances({5}, {{1.0, 2}})[0], 0));  // only rarer items: nothing
+    CHECK(draw_chances({}, {{1.0, 2}}).empty());
+    CHECK(near(drop_chance(0.5, 1, 1, 0.5), 0.25));
+    CHECK(near(drop_chance(1, 2, 2, 0.5), 0.75));
+    CHECK(near(drop_chance(1, 0, 1, 1), 0.5));
+    CHECK(near(drop_chance(1, 0, 0, 1), 0));
+}
+
+static void test_missions() {
+    auto needs = [](const char* text) {
+        QString out;
+        for (const Prerequisite& p : prerequisites(text)) out += QString("%1:%2%3 ").arg(p.mission).arg(p.state).arg(p.optional ? "?" : "");
+        return out.trimmed();
+    };
+    CHECK(needs("1203, (1691 | 1669)") == "1203:8 1691:8? 1669:8?");
+    CHECK(needs("236:2") == "236:2");
+    CHECK(needs("") == "");
+    auto met = [](const char* text, std::set<qlonglong> done) { return prerequisites_met(text, [&](qlonglong m, int) { return done.contains(m); }); };
+    CHECK(met("1|2,3", {2, 3}) && !met("1|2,3", {1}) && met("1,2|3", {3}));  // from left to right
+    CHECK(met("!5", {}) && !met("!5", {5}) && met("(1|2)&(3|4)", {2, 3}) && !met("(1|2)&(3|4)", {1, 2}));
+
+    DbManager db;
+    db.open(":memory:");
+    db.exec("CREATE TABLE Missions (id INT32, defined_type TEXT4, defined_subtype TEXT4, isMission INT_BOOL, offer_objectID INT32, target_objectID INT32, prereqMissionID TEXT4);"
+            "CREATE TABLE MissionNPCComponent (id INT32, missionID INT32, offersMission INT_BOOL);"
+            "CREATE TABLE ComponentsRegistry (id INT32, component_type INT32, component_id INT32); CREATE TABLE Objects (id INT32, name TEXT4, displayName TEXT4);"
+            "INSERT INTO Objects VALUES (7, 'giver', NULL);"
+            "INSERT INTO Missions VALUES (1,'a','',1,7,7,''), (2,'a','',1,7,7,'1'), (3,'a','',1,7,7,'4'), (4,'a','',1,7,7,'3'), (5,'a','',1,7,7,'99'),"
+            " (6,'a','',1,7,7,'1|99'), (8,'a','',1,-1,8,NULL), (9,'a','',1,-1,-1,NULL);"
+            "INSERT INTO MissionNPCComponent VALUES (70, 9, 1); INSERT INTO ComponentsRegistry VALUES (7, 73, 70);");
+    Names names(db);
+    const MissionGraph g = read_missions(db, names);
+    std::map<qlonglong, QString> wrong;
+    for (const MissionProblem& p : g.problems) wrong[p.mission] += p.text + ";";
+    CHECK(!wrong.contains(1) && !wrong.contains(2) && !wrong.contains(9));
+    CHECK(wrong[3].contains("waits for itself") && wrong[4].contains("waits for itself"));
+    CHECK(wrong[5].contains("99, which is not there"));
+    CHECK(g.missions.at(6).can_start && wrong[6].startsWith("Names a mission"));
+    CHECK(wrong[8].contains("Nobody gives it") && wrong[8].contains("Object 8"));
+    CHECK(g.missions.at(1).needed_by == std::vector<qlonglong>({2, 6}));
+}
+
+static void test_npc(const char* path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("npc.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    DbManager db, before;
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    db.open(copy);
+    before.open(path, false);
+    const std::string original = dir.filePath("original.sqlite").toStdString();
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    RecordPanel panel(editor, names);
+    panel.reload();
+    NpcPlan plan;
+    CHECK(!copy_looks(db, 6086, plan));  // a hat
+    const qlonglong other = one(db, "SELECT c.id FROM ComponentsRegistry c JOIN ComponentsRegistry i ON i.id=c.id AND i.component_type=17"
+                                    " JOIN ComponentsRegistry m ON m.id=c.id AND m.component_type=73 WHERE c.component_type=35 LIMIT 1").toLongLong();
+    CHECK(copy_looks(db, other, plan) && !plan.wears.empty());
+    plan.name = "Test NPC";
+    plan.skills = {1};
+    plan.shop = NpcPlan::Shop{44};
+    plan.missions = {{308, true, true}, {1289, true, false}};  // 1289 has no giver
+    plan.server_script = "scripts\\test.lua";
+    CHECK(panel.add_npc(plan));
+    const std::string id = std::to_string(panel.current());
+    CHECK(id == std::to_string(one(before, "SELECT max(id)+1 FROM Objects").toLongLong()));
+    CHECK(one(db, "SELECT group_concat(component_type) FROM (SELECT component_type FROM ComponentsRegistry WHERE id=" + id + " ORDER BY 1)") == "2,3,5,7,9,16,17,35,73");
+    // Every component has its row
+    for (const auto& [type, table] : {std::pair(2, "RenderComponent"), {3, "PhysicsComponent"}, {5, "ScriptComponent"}, {7, "DestructibleComponent"}, {16, "VendorComponent"},
+                                      {17, "InventoryComponent"}, {35, "MinifigComponent"}, {73, "MissionNPCComponent"}})
+        CHECK(one(db, std::string("SELECT count(*)>0 FROM ") + table + " WHERE id=(SELECT component_id FROM ComponentsRegistry WHERE id=" + id +
+                          " AND component_type=" + std::to_string(type) + ")") == "1");
+    CHECK(one(db, "SELECT offer_objectID FROM Missions WHERE id=1289").toString().toStdString() == id);
+    CHECK(one(db, "SELECT offer_objectID FROM Missions WHERE id=308") == one(before, "SELECT offer_objectID FROM Missions WHERE id=308"));
+    NpcPlan again;
+    CHECK(copy_looks(db, panel.current(), again) && again.wears == plan.wears && again.chest == plan.chest && again.mouth == plan.mouth);
+    undo.undo();
+    CHECK(compare(db, original).empty());
+    // One mistake, and nothing is written.
+    plan.missions.push_back({99999999});
+    CHECK(!panel.add_npc(plan) && compare(db, original).empty());
+}
+
+static void test_lists(const char* path) {
+    DbManager db;
+    db.open(path, false);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    for (const ListInfo& list : lists()) {
+        const ListRows rows = read_list(db, names, list);
+        std::printf("  %-26s %6zu rows\n", list.title, rows.rows.size());
+        CHECK(!rows.rows.empty());
+        for (const auto& row : rows.rows)
+            if (row.size() != rows.columns.size()) { CHECK(!"a row of another length"); break; }
+        if (list.chances)
+            for (const auto& row : rows.rows) {
+                const double chance = row.back().toDouble();
+                if (!(chance >= 0 && chance <= 100)) { CHECK(!"a chance out of range"); break; }
+            }
+    }
+    ListsPanel panel(editor, names);
+    std::pair<std::string, qlonglong> opened;
+    QObject::connect(&panel, &ListsPanel::open_record, [&](const std::string& t, qlonglong k) { opened = {t, k}; });
+    panel.show_list(0);
+    const int all = panel.rows().rowCount();
+    panel.filter("1727");
+    CHECK(panel.rows().rowCount() > 0 && panel.rows().rowCount() < all);
+    panel.open_at(panel.rows().index(0, 3));
+    CHECK(opened.first == "Objects" && opened.second == panel.rows().index(0, 0).data(Qt::UserRole).toLongLong());
+    // Mission 308 gives the Thinking Hat, level 10 the owl.
+    const auto hat = item_sources(db, 6086);
+    CHECK(hat.size() == 1 && hat[0].table == "Missions" && hat[0].key == 308);
+    const auto owl = item_sources(db, 14816);
+    CHECK(owl.size() == 1 && owl[0].how == "Levels");
+    for (const ItemSource& s : item_sources(db, 7068)) CHECK(s.chance <= 1);
+    RecordPanel records(editor, names);
+    records.reload();
+    records.show_record("Missions", 308);
+    auto* views = records.findChild<QTabWidget*>();
+    CHECK(views->isTabVisible(3) && !views->isTabVisible(2));
+    views->setCurrentIndex(3);
+    CHECK(records.findChild<ChainView*>()->shown().contains(308));
+    records.show_record("Objects", 6086);
+    CHECK(views->isTabVisible(2) && !views->isTabVisible(3));
+    views->setCurrentIndex(2);
+    CHECK(records.findChild<SourcesView*>()->tree()->topLevelItemCount() == 1);
+
+    QTemporaryDir dir;
+    panel.save_csv(dir.filePath("a.csv"));
+    QFile csv(dir.filePath("a.csv"));
+    CHECK(csv.open(QIODevice::ReadOnly) && csv.readLine().startsWith("\xEF\xBB\xBFLOT,Name,"));
+}
+
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     test_table_edits();
@@ -576,10 +726,14 @@ int main(int argc, char** argv) {
     test_locale();
     test_encodings();
     test_relations();
+    test_chances();
+    test_missions();
     if (argc > 1) {
         test_real(argv[1]);
         test_loot(argv[1]);
         test_records(argv[1]);
+        test_npc(argv[1]);
+        test_lists(argv[1]);
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

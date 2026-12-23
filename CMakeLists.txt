@@ -69,6 +69,10 @@ add_executable(cdclient_manager
     src/core/fdb_files.cpp                      src/core/fdb_files.h
     src/core/compare.cpp                        src/core/compare.h
     src/core/locale_file.cpp                    src/core/locale_file.h
+    src/core/lists.cpp                          src/core/lists.h
+    src/core/npc.cpp                            src/core/npc.h
+    src/core/item_sources.cpp                   src/core/item_sources.h
+    src/core/mission_graph.cpp                  src/core/mission_graph.h
     # Panels: top-level tab widgets
     src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
     src/panels/patch_log_panel.cpp              src/panels/patch_log_panel.h
@@ -77,6 +81,10 @@ add_executable(cdclient_manager
     src/panels/record_panel.cpp                 src/panels/record_panel.h
     src/panels/review_panel.cpp                 src/panels/review_panel.h
     src/panels/schema_diagram_panel.cpp         src/panels/schema_diagram_panel.h
+    src/panels/lists_panel.cpp                  src/panels/lists_panel.h
+    src/panels/sources_view.cpp                 src/panels/sources_view.h
+    src/panels/chain_view.cpp                   src/panels/chain_view.h
+    src/panels/npc_dialog.cpp                   src/panels/npc_dialog.h
     # Loot & Vendors
     src/loot/loot_panel.cpp                     src/loot/loot_panel.h
     src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
@@ -133,6 +141,14 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/fdb_files.cpp
         src/core/compare.cpp
         src/core/locale_file.cpp
+        src/core/lists.cpp
+        src/core/npc.cpp
+        src/panels/npc_dialog.cpp                   src/panels/npc_dialog.h
+        src/core/item_sources.cpp
+        src/core/mission_graph.cpp
+        src/panels/sources_view.cpp                 src/panels/sources_view.h
+        src/panels/chain_view.cpp                   src/panels/chain_view.h
+        src/panels/lists_panel.cpp                  src/panels/lists_panel.h
         src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
         src/panels/picker.cpp
         src/panels/form_panel.cpp                   src/panels/form_panel.h
