@@ -186,7 +186,7 @@ QWidget* FormPanel::line(const Place& p, const QString& tip) {
     refresh();
     refresh_.push_back(refresh);
     connect(edit, &QLineEdit::editingFinished, this, [=, this] {
-        if (edit->text() == DbManager::display(stored(p))) return;
+        if (!edit->isModified() || edit->text() == DbManager::display(stored(p))) return;
         try {
             for (const ColumnInfo& c : db_.columns(p.table))
                 if (c.name == p.column) store(p, DbManager::from_text(c, edit->text()));
@@ -357,7 +357,7 @@ QWidget* FormPanel::text(const PhraseKind& kind, qlonglong key) {
         auto refresh = [=] { if (edit->text() != now()) edit->setText(now()); };
         refresh();
         refresh_.push_back(refresh);
-        connect(edit, &QLineEdit::editingFinished, this, [=] { save(edit->text()); });
+        connect(edit, &QLineEdit::editingFinished, this, [=] { if (edit->isModified()) save(edit->text()); });
         return edit;
     }
     auto* edit = new TextEdit;
@@ -366,13 +366,20 @@ QWidget* FormPanel::text(const PhraseKind& kind, qlonglong key) {
     edit->setToolTip(id);
     edit->setTabChangesFocus(true);
     auto refresh = [=] {
-        if (edit->toPlainText() != now()) edit->setPlainText(now());
+        if (edit->document()->isModified() || edit->property("shown").toString() != now()) edit->setPlainText(now());
+        edit->setProperty("shown", now());
+        edit->document()->setModified(false);
         const int lines = std::clamp(static_cast<int>(now().size() / 90 + now().count('\n')) + 1, 1, 6);
         edit->setFixedHeight(edit->fontMetrics().lineSpacing() * (lines + 1) + 8);
     };
     refresh();
     refresh_.push_back(refresh);
-    edit->done = [=] { save(edit->toPlainText()); };
+    edit->done = [=] {
+        if (!edit->document()->isModified()) return;
+        // Not toPlainText(), which turns no-break spaces into spaces
+        QString text = edit->document()->toRawText();
+        save(text.replace(QChar(0x2029), '\n').replace(QChar(0x2028), '\n'));
+    };
     return edit;
 }
 

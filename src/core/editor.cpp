@@ -130,15 +130,15 @@ Editor::Editor(DbManager& db, QUndoStack* undo_stack, QObject* parent)
     : QObject(parent), db_(db), undo_stack_(undo_stack) {}
 
 void Editor::together(const std::function<void()>& work) {
-    const QByteArray text = locale_ && locale_->is_loaded() ? locale_->content() : QByteArray();
+    const std::string text = locale_ && locale_->is_loaded() ? locale_->content() : std::string();
     db_.begin();
     try {
         work();
-        if (!text.isNull() && locale_->content() != text) locale_->save();
+        if (!text.empty() && locale_->content() != text) locale_->save();
         db_.commit();
     } catch (...) {
         if (!sqlite3_get_autocommit(db_.handle())) db_.rollback();
-        if (!text.isNull() && locale_->content() != text) locale_->restore(text);
+        if (!text.empty() && locale_->content() != text) locale_->restore(text);
         throw;
     }
 }
