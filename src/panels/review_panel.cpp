@@ -1,7 +1,9 @@
 #include "review_panel.h"
 
 #include <QApplication>
+#include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QSaveFile>
@@ -25,7 +27,16 @@ ReviewPanel::ReviewPanel(Editor& editor, Names& names, QWidget* parent)
     changes_->setToolTip("Compared with the backup made when the database was first opened here");
     auto* other = new QPushButton("Compare with…");
     save_ = new QPushButton("Save changes as SQL…");
+    auto* import = new QPushButton("Import SQL…");
+    import->setToolTip("Shows what the file would change first");
+    apply_ = new QPushButton("Apply these changes");
+    apply_->hide();
     auto* check = new QPushButton("Find broken references");
+    connect(import, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, "Import SQL", {}, "SQL (*.sql);;All files (*)");
+        if (!path.isEmpty()) preview(path);
+    });
+    connect(apply_, &QPushButton::clicked, this, &ReviewPanel::apply);
     connect(changes_, &QPushButton::clicked, this, [this] { compare_with(backup_); });
     connect(other, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, "Compare with", {}, "SQLite databases (*.sqlite *.db);;All files (*)");
@@ -44,7 +55,7 @@ ReviewPanel::ReviewPanel(Editor& editor, Names& names, QWidget* parent)
     });
 
     auto* top = new QHBoxLayout;
-    for (auto* b : {changes_, other, save_, check}) top->addWidget(b);
+    for (auto* b : {changes_, other, save_, import, check, apply_}) top->addWidget(b);
     top->addStretch();
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
@@ -60,6 +71,7 @@ void ReviewPanel::set_backup(const std::string& path) {
     title_->clear();
     changes_->setEnabled(!path.empty());
     save_->setEnabled(false);
+    apply_->hide();
 }
 
 void ReviewPanel::compare_with(const std::string& path) {
@@ -68,12 +80,45 @@ void ReviewPanel::compare_with(const std::string& path) {
     tree_->clear();
     diffs_.clear();
     save_->setEnabled(false);
+    apply_->hide();
     try {
         diffs_ = compare(db_, path);
     } catch (const DbError& e) {
         title_->setText(QString::fromUtf8(e.what()));
         return;
     }
+    show_diffs(QString("Compared with %1").arg(QString::fromStdString(path)));
+}
+
+bool ReviewPanel::preview(const QString& sql_path) {
+    if (!db_.is_open()) return false;
+    Busy busy;
+    tree_->clear();
+    diffs_.clear();
+    save_->setEnabled(false);
+    apply_->hide();
+    QFile file(sql_path);
+    try {
+        if (!file.open(QIODevice::ReadOnly)) throw DbError("Could not open " + sql_path.toStdString());
+        diffs_ = preview_sql(db_, file.readAll());
+    } catch (const DbError& e) {
+        title_->setText("Nothing was changed. " + QString::fromUtf8(e.what()).left(1000));
+        return false;
+    }
+    show_diffs(QFileInfo(sql_path).fileName() + " would make these changes. Nothing is changed yet");
+    apply_->setVisible(!diffs_.empty());
+    return true;
+}
+
+bool ReviewPanel::apply() {
+    apply_->hide();
+    const std::vector<TableDiff> diffs = diffs_;
+    if (!editor_.run("Import SQL", [&](Batch& b) { cdclient_manager::apply(b, diffs); })) return false;
+    title_->setText("The changes were made. Undo takes them back.");
+    return true;
+}
+
+void ReviewPanel::show_diffs(const QString& what) {
     tree_->setHeaderLabels({"Where", "Before", "After"});
     size_t edited = 0, added = 0, removed = 0;
     constexpr size_t kShown = 2000;  // rows per table; the SQL has all of them
@@ -119,8 +164,8 @@ void ReviewPanel::compare_with(const std::string& path) {
         table->setExpanded(diffs_.size() < 10);
     }
     title_->setText(diffs_.empty() ? "No differences."
-        : QString("%1 tables differ: %2 rows edited, %3 added, %4 removed. Compared with %5")
-              .arg(diffs_.size()).arg(edited).arg(added).arg(removed).arg(QString::fromStdString(path)));
+        : QString("%1 tables differ: %2 rows edited, %3 added, %4 removed. %5.")
+              .arg(diffs_.size()).arg(edited).arg(added).arg(removed).arg(what));
     save_->setEnabled(!diffs_.empty());
 }
 
@@ -141,6 +186,7 @@ void ReviewPanel::check_references() {
     tree_->clear();
     diffs_.clear();
     save_->setEnabled(false);
+    apply_->hide();
     tree_->setHeaderLabels({"Where", "Value", "Row"});
     int total = 0;
     auto report = [&](const QString& title, const std::string& table, const std::string& sql) {

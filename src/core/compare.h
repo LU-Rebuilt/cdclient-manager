@@ -28,4 +28,12 @@ std::vector<TableDiff> compare(DbManager& db, const std::string& before_path);
 // UPDATE, INSERT and DELETE statements, UTF-8.
 std::string diff_sql(const std::vector<TableDiff>& diffs);
 
+// Make these changes in the database `batch` writes to. Throws DbError if a row to edit or
+// remove is not there.
+class Batch;
+void apply(Batch& batch, const std::vector<TableDiff>& diffs);
+
+// What an SQL script would change, found by running it on a copy.
+std::vector<TableDiff> preview_sql(DbManager& db, const QByteArray& script);
+
 } // namespace cdclient_manager

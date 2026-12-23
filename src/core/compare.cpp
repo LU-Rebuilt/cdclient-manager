@@ -1,6 +1,8 @@
 #include "compare.h"
+#include "editor.h"
 
-#include <QHash>
+#include <QStringDecoder>
+#include <QTemporaryDir>
 #include <map>
 
 namespace cdclient_manager {
@@ -153,6 +155,46 @@ std::string diff_sql(const std::vector<TableDiff>& diffs) {
         }
     }
     return out + "COMMIT;\n";
+}
+
+void apply(Batch& batch, const std::vector<TableDiff>& diffs) {
+    for (const TableDiff& d : diffs) {
+        if (!d.note.empty()) throw DbError(d.table + ": " + d.note + " Only rows can be changed here.");
+        const std::string from = "SELECT rowid FROM " + DbManager::quoted(d.table) + " WHERE ";
+        auto find = [&](const std::string& where, const std::vector<QVariant>& values) {
+            const QVariant rowid = batch.db.first(from + where + " LIMIT 1;", values);
+            if (!rowid.isValid()) throw DbError("A row to change is not in " + d.table + ".");
+            return rowid.toLongLong();
+        };
+        for (const RowValues& row : d.removed) {
+            std::string where;
+            std::vector<QVariant> values;
+            for (const auto& [name, value] : row) {
+                where += (where.empty() ? "" : " AND ") + DbManager::quoted(name) + " IS ?";
+                values.push_back(value);
+            }
+            batch.remove(d.table, find(where, values));
+        }
+        for (const RowEdit& e : d.edited) {
+            const int64_t rowid = find(DbManager::quoted(d.key) + " IS ?", {e.key});
+            for (const auto& c : e.cells) batch.set(d.table, rowid, c.column, c.after);
+        }
+        for (const RowValues& row : d.added) batch.insert(d.table, row);
+    }
+}
+
+std::vector<TableDiff> preview_sql(DbManager& db, const QByteArray& script) {
+    QStringDecoder decoder(QStringDecoder::Utf8);
+    const QString text = decoder(script);
+    if (decoder.hasError()) throw DbError("The SQL file is not UTF-8.");
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("preview.sqlite").toStdString();
+    db.copy_to(copy);
+    DbManager changed;
+    changed.open(copy, /*working=*/false);
+    changed.exec(db.encoded(text));
+    if (!sqlite3_get_autocommit(changed.handle())) changed.commit();  // a script without its COMMIT
+    return compare(changed, db.path());
 }
 
 } // namespace cdclient_manager

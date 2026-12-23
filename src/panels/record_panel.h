@@ -5,11 +5,14 @@
 #include "core/editor.h"
 #include "core/relations.h"
 
+#include "form_panel.h"
+
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <QWidget>
 
@@ -24,6 +27,9 @@ public:
     // kind: the table of the thing, e.g. "Objects".
     void show_record(const std::string& kind_table, qlonglong key);
     qlonglong current() const { return key_; }
+    FormPanel* form() const { return form_; }
+    // After another locale.xml was loaded.
+    void reload_languages();
 
     // A copy of the open one under a new number, with the rows that belong to it alone.
     // Components are shared with the original unless own_components. Returns whether it worked.
@@ -53,6 +59,8 @@ private:
     void show_current();
     void add_section(const QString& title, const std::string& table, const std::string& where,
                      const RowValues& new_row, int64_t registry_rowid = -1);
+    std::vector<std::pair<std::string, qlonglong>> texts_of() const;
+    void add_texts(const std::vector<std::pair<std::string, qlonglong>>& rows);
     void item_edited(QTreeWidgetItem* item, int column);
     void context_menu(const QPoint& pos);
     void ask_duplicate();
@@ -65,11 +73,15 @@ private:
     Names& names_;
     qlonglong key_ = -1;
     bool filling_ = false;
+    bool prefer_form_ = true;  // the view last chosen, for records that have both
 
     QComboBox* kind_box_;
     QLineEdit* search_;
     QListWidget* list_;
     QLabel* title_;
+    QComboBox* language_;
+    QTabWidget* views_;
+    FormPanel* form_;
     QTreeWidget* tree_;
     QPushButton *duplicate_, *add_component_, *delete_;
 };

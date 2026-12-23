@@ -14,8 +14,10 @@ namespace cdclient_manager {
 // One column of a table. FDB has whole numbers, 32-bit floats and text.
 struct ColumnInfo {
     enum class Kind { Integer, Real, Text, Other };
+    enum class Size { Int32, Bool, Int64 };  // of an Integer
     std::string name;
     Kind kind;
+    Size size = Size::Int32;
 };
 
 // Named values of a row; an invalid QVariant is NULL.

@@ -1,8 +1,5 @@
 #include "relations.h"
 
-#include <QFile>
-#include <QXmlStreamReader>
-
 namespace cdclient_manager {
 
 const std::vector<Relation>& relations() {
@@ -213,22 +210,6 @@ const ComponentType* component_type(int type) {
     for (const ComponentType& c : component_types())
         if (c.type == type) return &c;
     return nullptr;
-}
-
-void Names::load_locale(const QString& path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) throw DbError("Could not open " + path.toStdString());
-    QHash<QString, QString> phrases;
-    QString id;
-    QXmlStreamReader xml(&file);
-    while (!xml.atEnd()) {
-        if (xml.readNext() != QXmlStreamReader::StartElement) continue;
-        if (xml.name() == QLatin1String("phrase")) id = xml.attributes().value("id").toString();
-        else if (xml.name() == QLatin1String("translation") && !phrases.contains(id))
-            phrases.insert(id, xml.readElementText(QXmlStreamReader::IncludeChildElements));
-    }
-    if (xml.hasError()) throw DbError(path.toStdString() + ": " + xml.errorString().toStdString());
-    phrases_ = std::move(phrases);
 }
 
 namespace {

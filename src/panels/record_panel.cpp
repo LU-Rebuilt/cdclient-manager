@@ -14,13 +14,14 @@
 #include <QSplitter>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <limits>
 
 namespace cdclient_manager {
 
 namespace {
 // On every item: its table and row. On a value: its column. On a section: what a new row gets.
-enum Role { TableRole = Qt::UserRole, RowRole, ColumnRole, RegistryRole, NewColumnRole, NewKeyRole };
+enum Role { TableRole = Qt::UserRole, RowRole, ColumnRole, RegistryRole, NewColumnRole, NewKeyRole, PhraseRole };
 
 std::string equals(const std::string& column, qlonglong key) {
     return DbManager::quoted(column) + " = " + std::to_string(key);
@@ -86,6 +87,31 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     connect(tree_, &QTreeWidget::itemChanged, this, &RecordPanel::item_edited);
     connect(tree_, &QTreeWidget::customContextMenuRequested, this, &RecordPanel::context_menu);
 
+    form_ = new FormPanel(editor_, names_);
+    connect(form_, &FormPanel::open_record, this, [this](const std::string& table, qlonglong key) {
+        for (const Kind& k : kinds())
+            if (table == k.table) return show_record(table, key);
+        for (const Relation& r : relations())
+            if (table == r.parent) {
+                const QVariant row = db_.first("SELECT rowid FROM " + DbManager::quoted(table) + " WHERE " + DbManager::quoted(r.parent_column) + "=? LIMIT 1;", {key});
+                if (row.isValid()) emit go_to_row(table, row.toLongLong());
+                return;
+            }
+    });
+    connect(form_, &FormPanel::separate_component, this, [this](int64_t registry) { separate_component(registry); });
+    views_ = new QTabWidget;
+    views_->addTab(form_, "Form");
+    views_->addTab(tree_, "All columns");
+    connect(views_, &QTabWidget::tabBarClicked, this, [this](int i) { if (i >= 0) prefer_form_ = i == 0; });
+    language_ = new QComboBox;
+    language_->setToolTip("Language of the game text");
+    language_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    connect(language_, &QComboBox::activated, this, [this](int i) {
+        names_.set_language(language_->itemText(i));
+        fill_list();
+        show_current();
+    });
+
     duplicate_ = new QPushButton("Duplicate…");
     add_component_ = new QPushButton("Add component…");
     delete_ = new QPushButton("Delete");
@@ -104,11 +130,12 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     right_layout->setContentsMargins(0, 0, 0, 0);
     auto* top = new QHBoxLayout;
     top->addWidget(title_, 1);
+    top->addWidget(language_);
     top->addWidget(add_component_);
     top->addWidget(duplicate_);
     top->addWidget(delete_);
     right_layout->addLayout(top);
-    right_layout->addWidget(tree_);
+    right_layout->addWidget(views_);
     auto* splitter = new QSplitter(Qt::Horizontal);
     splitter->addWidget(left);
     splitter->addWidget(right);
@@ -128,13 +155,24 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     });
     connect(&editor_, &Editor::changed, this, [this, refresh](const std::vector<Change>& changes) {
         for (const Change& c : changes)
-            if (c.table == kind().table) list_->setProperty("stale", true);
+            if (c.table == kind().table || (c.kind == Change::Kind::Text && c.table.starts_with(std::string(kind().table) + "_")))
+                list_->setProperty("stale", true);
         refresh->start();
     });
     show_current();
 }
 
+void RecordPanel::reload_languages() {
+    language_->clear();
+    language_->addItems(names_.locale().languages());
+    const int at = language_->findText(names_.language());
+    language_->setCurrentIndex(std::max(at, 0));
+    names_.set_language(language_->currentText());
+    language_->setVisible(language_->count() > 0);
+}
+
 void RecordPanel::reload() {
+    reload_languages();
     key_ = -1;
     fill_list();
     show_current();
@@ -240,7 +278,48 @@ void RecordPanel::add_section(const QString& title, const std::string& table, co
     section->setExpanded(true);
 }
 
+// The rows whose game text belongs to the open record.
+std::vector<std::pair<std::string, qlonglong>> RecordPanel::texts_of() const {
+    const Kind& k = kind();
+    std::vector<std::pair<std::string, qlonglong>> texts{{k.table, key_}};
+    for (const Link& l : k.owned) {
+        if (!db_.has_table(l.table)) continue;
+        if (!*l.unique_column) texts.emplace_back(l.table, key_);
+        else db_.query("SELECT " + DbManager::quoted(l.unique_column) + " FROM " + DbManager::quoted(l.table) + " WHERE " + equals(l.column, key_) + ";",
+                       [&](sqlite3_stmt* s) { texts.emplace_back(l.table, sqlite3_column_int64(s, 0)); });
+    }
+    return texts;
+}
+
+// The game text of rows, by table and key.
+void RecordPanel::add_texts(const std::vector<std::pair<std::string, qlonglong>>& rows) {
+    if (!names_.locale().is_loaded()) return;
+    auto* section = new QTreeWidgetItem(tree_, {"Game text (" + language_->currentText() + ")"});
+    QFont bold = section->font(0);
+    bold.setBold(true);
+    section->setFont(0, bold);
+    for (const auto& [table, key] : rows)
+        for (const PhraseKind& k : phrase_kinds()) {
+            if (table != k.table) continue;
+            const QString id = phrase_id(k, key), text = names_.phrase(id);
+            auto* item = new QTreeWidgetItem(section, {id, text});
+            item->setData(0, PhraseRole, id);
+            item->setFlags(item->flags() | Qt::ItemIsEditable);
+            item->setToolTip(1, text);
+            if (text.isNull()) item->setForeground(0, Qt::gray);
+        }
+    section->setExpanded(true);
+    if (section->childCount() == 0) delete section;
+}
+
 void RecordPanel::show_current() {
+    // A form for missions and items, all columns for the rest
+    const bool has_form = form_->can_show(kind().table, key_);
+    if (has_form) form_->show_record(kind().table, key_);
+    else form_->clear();
+    views_->setTabVisible(0, has_form);
+    views_->setCurrentIndex(has_form && prefer_form_ ? 0 : 1);
+
     // Keep what is open and where the view is.
     QSet<QString> closed;
     for (int i = 0; i < tree_->topLevelItemCount(); ++i)
@@ -289,6 +368,7 @@ void RecordPanel::show_current() {
                     " UNION SELECT skillSetWith5 FROM ItemSets WHERE setID=" + std::to_string(key_) +
                     " UNION SELECT skillSetWith6 FROM ItemSets WHERE setID=" + std::to_string(key_) + "))", {});
     for (const Link& l : k.related) add_section(QString("Used in %1").arg(l.table), l.table, equals(l.column, key_), {{l.column, key}});
+    add_texts(texts_of());
     for (int i = 0; i < tree_->topLevelItemCount(); ++i)
         if (closed.contains(tree_->topLevelItem(i)->text(0))) tree_->topLevelItem(i)->setExpanded(false);
     tree_->verticalScrollBar()->setValue(scroll);
@@ -297,6 +377,11 @@ void RecordPanel::show_current() {
 
 void RecordPanel::item_edited(QTreeWidgetItem* item, int column) {
     if (filling_ || column != 1) return;
+    if (const QString phrase = item->data(0, PhraseRole).toString(); !phrase.isEmpty()) {
+        const QString text = item->text(1);
+        if (text != names_.phrase(phrase)) editor_.set_text(phrase, names_.language(), text.isEmpty() ? QString() : text);
+        return;
+    }
     const std::string table = item->data(0, TableRole).toString().toStdString();
     const std::string name = item->data(0, ColumnRole).toString().toStdString();
     const int64_t rowid = item->data(0, RowRole).toLongLong();
@@ -411,12 +496,21 @@ bool RecordPanel::duplicate(qlonglong new_key, bool own_components) {
     }
     const bool ok = editor_.run(QString("Duplicate %1 %2").arg(k.table).arg(key_), [&](Batch& b) {
         for (int64_t r : rowids(db_, k.table, k.key, old)) b.duplicate(k.table, r, {{k.key, key}});
+        b.copy_texts(k.table, key_, new_key);
         for (const Link& l : k.owned)
             for (int64_t r : rowids(db_, l.table, l.column, old)) {
                 RowValues with{{l.column, key}};
-                if (*l.unique_column) with.emplace_back(l.unique_column, next_number(db_, l.table, l.unique_column));
+                if (*l.unique_column) {
+                    const qlonglong was = db_.first("SELECT " + DbManager::quoted(l.unique_column) + " FROM " + DbManager::quoted(l.table) + " WHERE rowid=?;",
+                                                    {static_cast<qlonglong>(r)}).toLongLong();
+                    const qlonglong is = next_number(db_, l.table, l.unique_column);
+                    with.emplace_back(l.unique_column, is);
+                    b.copy_texts(l.table, was, is);
+                }
                 b.duplicate(l.table, r, with);
             }
+        for (const Link& l : k.owned)
+            if (!*l.unique_column) b.copy_texts(l.table, key_, new_key);
         if (std::string(k.table) != "Objects") return;
         for (int64_t r : rowids(db_, "ComponentsRegistry", "id", old)) {
             RowValues with{{"id", key}};
@@ -476,7 +570,8 @@ void RecordPanel::ask_duplicate() {
     auto* form = new QFormLayout(&dialog);
     form->addRow("New number:", number);
     if (std::string(kind().table) == "Objects") form->addRow(own);
-    auto* note = new QLabel("Names shown in the game come from locale.xml, which is not changed.");
+    auto* note = new QLabel(names_.locale().is_loaded() ? "The copy gets the same game text."
+                                                        : "No game text is loaded, so the copy has no name in the game.");
     note->setWordWrap(true);
     form->addRow(note);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -499,6 +594,11 @@ void RecordPanel::remove_record() {
     const Kind& k = kind();
     const QVariant key(key_);
     if (editor_.run(QString("Delete %1 %2").arg(k.table).arg(key_), [&](Batch& b) {
+            if (names_.locale().is_loaded())
+                for (const auto& [table, id] : texts_of())
+                    for (const PhraseKind& p : phrase_kinds())
+                        if (table == p.table)
+                            for (const QString& language : names_.locale().languages()) b.set_text(phrase_id(p, id), language, QString());
             for (const Link& l : k.owned)
                 for (int64_t r : rowids(db_, l.table, l.column, key)) b.remove(l.table, r);
             if (std::string(k.table) == "Objects")

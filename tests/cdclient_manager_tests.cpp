@@ -84,6 +84,10 @@ static void test_table_edits() {
 
     CHECK(!model.setData(model.index(0, 1), "abc"));
     CHECK(error.contains("whole number"));
+    CHECK(!model.setData(model.index(0, 1), "5000000000"));
+    CHECK(!model.setData(model.index(0, 2), "1e300"));
+    CHECK(!model.setData(model.index(0, 2), "nan"));
+    CHECK(!model.setData(model.index(0, 2), "inf"));
     CHECK(!one(db, "SELECT life FROM T WHERE rowid=1").isValid());
 
     CHECK(model.setData(model.index(1, 3), ""));
@@ -95,6 +99,24 @@ static void test_table_edits() {
     error.clear();
     CHECK(!model.setData(model.index(0, 1), "3"));
     CHECK(error.contains("no longer"));
+}
+
+static void test_open() {
+    QTemporaryDir dir;
+    QFile junk(dir.filePath("junk.sqlite"));
+    CHECK(junk.open(QIODevice::WriteOnly));
+    junk.write(QByteArray(5000, 'x'));
+    junk.close();
+    DbManager db;
+    db.open(":memory:");
+    db.exec("CREATE TABLE T (b INT_BOOL, l INT64);");
+    try { db.open(junk.fileName().toStdString()); CHECK(false); } catch (const DbError&) {}
+    CHECK(db.has_table("T"));
+    const auto columns = db.columns("T");
+    auto refused = [&](size_t column, const char* text) {
+        try { DbManager::from_text(columns[column], text); return false; } catch (const DbError&) { return true; }
+    };
+    CHECK(refused(0, "7") && !refused(0, "1") && !refused(1, "5000000000"));
 }
 
 static void test_rows() {
@@ -155,6 +177,52 @@ static void test_compare() {
         old.exec(diff_sql(diffs));
     }
     CHECK(compare(db, before).empty());
+}
+
+static void test_locale() {
+    QTemporaryDir dir;
+    const QString path = dir.filePath("locale.xml");
+    const QByteArray original =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<localization version=\"1.200000\">\n    <locales count=\"2\">\n"
+        "        <locale>en_US</locale>\n        <locale>de_DE</locale>\n    </locales>\n    <phrases count=\"2\">\n"
+        "        <phrase id=\"Objects_1_name\">\n            <translation locale=\"en_US\">A &amp; &apos;b&apos;</translation>\n"
+        "            <translation locale=\"de_DE\">\xC3\x84</translation>\n        </phrase>\n"
+        "        <phrase id=\"UI_X\">\n            <translation locale=\"de_DE\">nur</translation>\n        </phrase>\n"
+        "    </phrases>\n    <fonts count=\"1\">\n        <phrase id=\"FONT\">\n            <translation locale=\"en_US\">F</translation>\n"
+        "        </phrase>\n    </fonts>\n</localization>\n";
+    auto read = [&](const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+    { QFile f(path); CHECK(f.open(QIODevice::WriteOnly)); f.write(original); }
+    DbManager db;
+    db.open(":memory:");
+    db.exec("CREATE TABLE T (id INT32); INSERT INTO T VALUES (1);");
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    editor.set_locale(&names.locale());
+    names.locale().load(path);
+    CHECK(names.phrase("Objects_1_name") == "A & 'b'");
+    CHECK(names.locale().text("Objects_1_name", "de_DE") == QString::fromUtf8("\xC3\x84"));
+    CHECK(names.phrase("UI_X").isNull());
+
+    CHECK(editor.set_text("Objects_1_name", "en_US", "x < \"y\"\nz"));
+    CHECK(editor.set_text("UI_X", "en_US", "both"));
+    CHECK(editor.set_text("Objects_2_name", "de_DE", "neu"));
+    CHECK(editor.set_text("Objects_1_name", "de_DE", QString()));
+    LocaleFile again;
+    again.load(path);
+    CHECK(again.text("Objects_1_name") == "x < \"y\"\nz");
+    CHECK(again.text("Objects_1_name", "de_DE").isNull());
+    CHECK(again.text("UI_X") == "both" && again.text("UI_X", "de_DE") == "nur");
+    CHECK(again.text("Objects_2_name", "de_DE") == "neu");
+    const QByteArray now = read(path);
+    CHECK(now.contains("<phrases count=\"3\">"));
+    CHECK(now.indexOf("both") < now.indexOf("nur"));
+    CHECK(read(dir.filePath("locale.before-edits.xml")) == original);
+    // A step that fails changes neither
+    CHECK(!editor.run("half", [](Batch& b) { b.set_text("UI_X", "en_US", "lost"); b.set("T", 99, "id", 5); }));
+    CHECK(read(path) == now && names.phrase("UI_X") == "both");
+    while (undo.canUndo()) undo.undo();
+    CHECK(read(path) == original);
 }
 
 static void test_encodings() {
@@ -401,14 +469,58 @@ static void test_records(const QString& path) {
     CHECK(one(db, "SELECT count(*) FROM MissionTasks WHERE id=" + std::to_string(new_mission)).toInt() > 1);
     CHECK(one(db, "SELECT count(*)-count(DISTINCT uid) FROM MissionTasks") == one(db, "SELECT 0"));
 
-    // The changes as SQL give the same database.
+    // The mission's form
+    FormPanel* form = panel.form();
+    CHECK(form->can_show("Missions", new_mission) && !form->can_show("Objects", 1));
+    const int tasks = one(db, "SELECT count(*) FROM MissionTasks WHERE id=" + std::to_string(new_mission)).toInt();
+    CHECK(form->add_task(11));
+    CHECK(one(db, "SELECT count(*) FROM MissionTasks WHERE id=" + std::to_string(new_mission)).toInt() == tasks + 1);
+    CHECK(form->add_giver(1727));  // has no mission component yet
+    CHECK(form->add_giver(6008));  // has one
+    CHECK(one(db, "SELECT count(DISTINCT r.id) FROM MissionNPCComponent n JOIN ComponentsRegistry r ON r.component_id=n.id AND r.component_type=73 "
+                  "WHERE n.missionID=" + std::to_string(new_mission) + " AND r.id IN (1727,6008)") == "2");
+    QApplication::processEvents();
+    const auto edits = form->findChildren<QLineEdit*>();
+    CHECK(edits.size() > 20);
+    const int before_visits = undo.index();
+    for (auto* e : edits) emit e->editingFinished();  // leaving a field as it is changes nothing
+    CHECK(undo.index() == before_visits);
+
+    // An item's
+    panel.show_record("Objects", 1889);
+    QApplication::processEvents();
+    if (form->can_show("Objects", 1889)) {
+        const QString had = one(db, "SELECT count(*) FROM ObjectSkills WHERE objectTemplate=1889").toString();
+        CHECK(form->add_skill(1));
+        CHECK(one(db, "SELECT count(*) FROM ObjectSkills WHERE objectTemplate=1889").toInt() == had.toInt() + 1);
+    } else {
+        std::printf("object 1889 is not an item here\n");
+    }
+
+    // The changes as SQL give the same database: run elsewhere, and imported here.
+    const auto diffs = compare(db, original);
+    const std::string sql = diff_sql(diffs);
     {
         DbManager other;
         other.open(original);
-        other.exec(diff_sql(compare(db, original)));
+        other.exec(sql);
     }
     CHECK(compare(db, original).empty());
+    const std::string done = dir.filePath("done.sqlite").toStdString();
+    db.copy_to(done);
     while (undo.canUndo()) undo.undo();
+    CHECK(!compare(db, done).empty());
+    ReviewPanel import(editor, names);
+    QFile file(dir.filePath("changes.sql"));
+    CHECK(file.open(QIODevice::WriteOnly));
+    file.write(sql.data(), static_cast<qint64>(sql.size()));
+    file.close();
+    CHECK(import.preview(file.fileName()));
+    CHECK(!compare(db, done).empty());  // only looked at so far
+    CHECK(import.apply());
+    CHECK(compare(db, done).empty());
+    undo.undo();
+    CHECK(!compare(db, done).empty());
 
     // To .fdb and back: the same rows.
     const std::string fdb = dir.filePath("out.fdb").toStdString(), back = dir.filePath("back.sqlite").toStdString();
@@ -458,8 +570,10 @@ static void test_records(const QString& path) {
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     test_table_edits();
+    test_open();
     test_rows();
     test_compare();
+    test_locale();
     test_encodings();
     test_relations();
     if (argc > 1) {

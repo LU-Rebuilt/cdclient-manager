@@ -21,6 +21,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     undo_stack_ = new QUndoStack(this);
     editor_ = new Editor(db_, undo_stack_, this);
+    editor_->set_locale(&names_.locale());
     connect(editor_, &Editor::failed, this, &MainWindow::show_error);
 
     tabs_          = new QTabWidget;
@@ -153,7 +154,7 @@ void MainWindow::open_database(const std::string& chosen) {
             if (!QFile::rename(QString::fromStdString(part), QString::fromStdString(backup))) throw DbError("Could not write the backup " + backup);
         }
     } catch (const DbError& e) {
-        db_.close();
+        if (db_.path() == path) db_.close();  // no edits without a backup
         QMessageBox::critical(this, "Open Failed", QString::fromUtf8(e.what()));
         return;
     }
@@ -165,7 +166,7 @@ void MainWindow::open_database(const std::string& chosen) {
     for (const QString& locale : {folder + "/locale.xml", folder + "/../locale/locale.xml", QSettings().value("locale").toString()}) {
         if (locale.isEmpty() || !QFileInfo::exists(locale)) continue;
         try {
-            names_.load_locale(locale);
+            names_.locale().load(locale);
             break;
         } catch (const DbError& e) {
             statusBar()->showMessage(QString::fromUtf8(e.what()), 8000);
@@ -209,7 +210,8 @@ void MainWindow::load_locale() {
     const QString path = QFileDialog::getOpenFileName(this, "Load game text", QSettings().value("locale").toString(), "locale.xml (*.xml)");
     if (path.isEmpty()) return;
     try {
-        names_.load_locale(path);
+        names_.locale().load(path);
+        undo_stack_->clear();  // its text edits were in the other file
         QSettings().setValue("locale", path);
         record_panel_->reload();
     } catch (const DbError& e) {

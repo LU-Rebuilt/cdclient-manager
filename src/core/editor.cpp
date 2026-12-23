@@ -77,6 +77,26 @@ void Batch::remove(const std::string& table, int64_t rowid) {
     changes.push_back(std::move(c));
 }
 
+void Batch::set_text(const QString& phrase, const QString& language, const QString& text) {
+    if (!locale || !locale->is_loaded()) throw DbError("No locale.xml is loaded. Choose one with File > Load game text.");
+    const QString old = locale->text(phrase, language);
+    if (old == text && old.isNull() == text.isNull()) return;
+    auto value = [](const QString& t) { return t.isNull() ? QVariant() : QVariant(t); };
+    locale->set(phrase, language, text);
+    changes.push_back({Change::Kind::Text, phrase.toStdString(), 0, {{language.toStdString(), value(old)}},
+                       {{language.toStdString(), value(text)}}});
+}
+
+void Batch::copy_texts(const std::string& table, qlonglong from, qlonglong to) {
+    if (!locale || !locale->is_loaded()) return;
+    for (const PhraseKind& kind : phrase_kinds()) {
+        if (table != kind.table) continue;
+        for (const QString& language : locale->languages())
+            if (const QString text = locale->text(phrase_id(kind, from), language); !text.isNull())
+                set_text(phrase_id(kind, to), language, text);
+    }
+}
+
 namespace {
 
 // Made after the step was written, so pushing it writes nothing.
@@ -104,22 +124,31 @@ private:
     bool written_ = true;
 };
 
-// All of it or nothing.
-void in_transaction(DbManager& db, const std::function<void()>& work) {
-    db.begin();
-    try {
-        work();
-        db.commit();
-    } catch (...) {
-        if (!sqlite3_get_autocommit(db.handle())) db.rollback();
-        throw;
-    }
-}
-
 } // namespace
 
 Editor::Editor(DbManager& db, QUndoStack* undo_stack, QObject* parent)
     : QObject(parent), db_(db), undo_stack_(undo_stack) {}
+
+void Editor::together(const std::function<void()>& work) {
+    const QByteArray text = locale_ && locale_->is_loaded() ? locale_->content() : QByteArray();
+    db_.begin();
+    try {
+        work();
+        if (!text.isNull() && locale_->content() != text) locale_->save();
+        db_.commit();
+    } catch (...) {
+        if (!sqlite3_get_autocommit(db_.handle())) db_.rollback();
+        if (!text.isNull() && locale_->content() != text) locale_->restore(text);
+        throw;
+    }
+}
+
+void Editor::write(const Change& c) {
+    if (c.kind != Change::Kind::Text) return cdclient_manager::write(db_, c);
+    if (!locale_) throw DbError("No locale.xml is loaded.");
+    const auto& [language, text] = c.after.front();
+    locale_->set(QString::fromStdString(c.table), QString::fromStdString(language), text.isValid() ? text.toString() : QString());
+}
 
 void Editor::replay(const std::vector<Change>& changes, bool forward) {
     std::vector<Change> todo = changes;
@@ -131,14 +160,14 @@ void Editor::replay(const std::vector<Change>& changes, bool forward) {
             else if (c.kind == Change::Kind::Delete) c.kind = Change::Kind::Insert;
         }
     }
-    in_transaction(db_, [&] { for (const Change& c : todo) write(db_, c); });
+    together([&] { for (const Change& c : todo) write(c); });
     emit changed(todo);
 }
 
 bool Editor::run(const QString& text, const std::function<void(Batch&)>& step) {
-    Batch batch(db_);
+    Batch batch(db_, locale_);
     try {
-        in_transaction(db_, [&] { step(batch); });
+        together([&] { step(batch); });
     } catch (const DbError& e) {
         emit failed(QString::fromUtf8(e.what()));
         return false;
@@ -152,6 +181,10 @@ bool Editor::run(const QString& text, const std::function<void(Batch&)>& step) {
 bool Editor::set(const std::string& table, int64_t rowid, const std::string& column, const QVariant& value) {
     return run(QString("Edit %1.%2").arg(QString::fromStdString(table), QString::fromStdString(column)),
                [&](Batch& b) { b.set(table, rowid, column, value); });
+}
+
+bool Editor::set_text(const QString& phrase, const QString& language, const QString& text) {
+    return run("Edit text " + phrase, [&](Batch& b) { b.set_text(phrase, language, text); });
 }
 
 std::optional<int64_t> Editor::insert(const std::string& table, const RowValues& values) {

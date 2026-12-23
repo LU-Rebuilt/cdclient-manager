@@ -5,8 +5,8 @@
 // found in the parent table. Where some are not, those rows are broken in the game's own data.
 
 #include "db_manager.h"
+#include "locale_file.h"
 
-#include <QHash>
 #include <QString>
 #include <map>
 
@@ -30,10 +30,11 @@ class Names {
 public:
     explicit Names(DbManager& db) : db_(db) {}
 
-    // Throws DbError if the file cannot be read. Uses the first locale listed (en_US).
-    void load_locale(const QString& path);
-    bool has_locale() const { return !phrases_.isEmpty(); }
-    QString phrase(const QString& id) const { return phrases_.value(id); }
+    LocaleFile& locale() { return locale_; }
+    // Which language names are shown in; empty = the first one of the file.
+    void set_language(const QString& language) { language_ = language; }
+    const QString& language() const { return language_; }
+    QString phrase(const QString& id) const { return locale_.text(id, language_); }
 
     // The name of a row by its table and key, or empty.
     QString name(const std::string& table, qlonglong key);
@@ -44,7 +45,8 @@ public:
 
 private:
     DbManager& db_;
-    QHash<QString, QString> phrases_;
+    LocaleFile locale_;
+    QString language_;
 };
 
 } // namespace cdclient_manager

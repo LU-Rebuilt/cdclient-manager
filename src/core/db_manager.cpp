@@ -1,7 +1,9 @@
 #include "db_manager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 
 namespace cdclient_manager {
@@ -11,14 +13,17 @@ DbManager::~DbManager() {
 }
 
 void DbManager::open(const std::string& path, bool working) {
-    close();
-    int rc = sqlite3_open(path.c_str(), &db_);
+    // The open database stays open if this one is not a database.
+    sqlite3* opened = nullptr;
+    int rc = sqlite3_open(path.c_str(), &opened);
+    if (rc == SQLITE_OK) rc = sqlite3_exec(opened, "SELECT COUNT(*) FROM sqlite_master;", nullptr, nullptr, nullptr);
     if (rc != SQLITE_OK) {
-        std::string msg = sqlite3_errmsg(db_);
-        sqlite3_close(db_);
-        db_ = nullptr;
-        throw DbError("sqlite3_open: " + msg);
+        const std::string message = sqlite3_errmsg(opened);
+        sqlite3_close(opened);
+        throw DbError("Could not open " + path + ": " + message);
     }
+    close();
+    db_ = opened;
     path_ = path;
     if (working) {
         exec("PRAGMA foreign_keys = ON;");  // SQLite's default is off
@@ -180,7 +185,9 @@ std::vector<ColumnInfo> DbManager::columns(const std::string& table) {
         const QString type = QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(s, 2))).toUpper();
         out.push_back({reinterpret_cast<const char*>(sqlite3_column_text(s, 1)),
                        type.contains("INT") ? Kind::Integer : type.contains("REAL") ? Kind::Real
-                       : type.contains("TEXT") ? Kind::Text : Kind::Other});
+                       : type.contains("TEXT") ? Kind::Text : Kind::Other,
+                       type.contains("BOOL") ? ColumnInfo::Size::Bool : type.contains("64") || type.contains("BIG")
+                       ? ColumnInfo::Size::Int64 : ColumnInfo::Size::Int32});
     });
     return out;
 }
@@ -237,11 +244,30 @@ QVariant DbManager::from_text(const ColumnInfo& column, const QString& text) {
     if (column.kind != ColumnInfo::Kind::Integer && column.kind != ColumnInfo::Kind::Real) return text;
     const QString number = text.trimmed();
     if (number.isEmpty()) return {};
+    // What the .fdb can hold
     const bool whole = column.kind == ColumnInfo::Kind::Integer;
     bool ok = false;
-    const QVariant out = whole ? QVariant(number.toLongLong(&ok)) : QVariant(number.toDouble(&ok));
-    if (!ok) throw DbError(QString("%1 is not a %2. %3 was not changed.")
-        .arg(text, whole ? "whole number" : "number", QString::fromStdString(column.name)).toStdString());
+    QVariant out;
+    QString want = "a number";
+    if (whole) {
+        const qlonglong v = number.toLongLong(&ok);
+        if (column.size == ColumnInfo::Size::Bool) {
+            want = "0 or 1";
+            ok = ok && (v == 0 || v == 1);
+        } else if (column.size == ColumnInfo::Size::Int32) {
+            want = "a whole number up to 2147483647";
+            ok = ok && v >= std::numeric_limits<int32_t>::min() && v <= std::numeric_limits<int32_t>::max();
+        } else {
+            want = "a whole number";
+        }
+        out = v;
+    } else {
+        const double v = number.toDouble(&ok);
+        ok = ok && std::isfinite(static_cast<float>(v));
+        out = v;
+    }
+    if (!ok) throw DbError(QString("\"%1\" does not fit: %2 takes %3. It was not changed.")
+        .arg(text, QString::fromStdString(column.name), want).toStdString());
     return out;
 }
 

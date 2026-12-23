@@ -21,6 +21,9 @@ public:
     void set_backup(const std::string& path);  // what changes are compared with
     void compare_with(const std::string& path);
     void check_references();
+    // Show what an SQL file would change; apply() then makes the changes, as one step to undo.
+    bool preview(const QString& sql_path);
+    bool apply();
     QTreeWidget* tree() const { return tree_; }
 
 signals:
@@ -29,6 +32,7 @@ signals:
 
 private:
     void save_sql();
+    void show_diffs(const QString& what);
 
     Editor& editor_;
     DbManager& db_;
@@ -36,7 +40,7 @@ private:
     std::string backup_;
     std::vector<TableDiff> diffs_;
     QLabel* title_;
-    QPushButton *changes_, *save_;
+    QPushButton *changes_, *save_, *apply_;
     QTreeWidget* tree_;
 };
 

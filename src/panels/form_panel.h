@@ -1,0 +1,83 @@
+#pragma once
+// form_panel.h — missions and items as forms: the fields people work with, grouped and named,
+// with lists of names instead of numbers. "All columns" beside it has everything else.
+
+#include "core/editor.h"
+#include "core/relations.h"
+
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QLineEdit>
+#include <QScrollArea>
+#include <functional>
+
+namespace cdclient_manager {
+
+// MissionTasks.taskType, by what the tasks of 1.10.64 say and what their columns hold.
+struct TaskType {
+    int type;
+    const char* name;
+    // What the columns hold: a table, "" = a number or text, nullptr = not used
+    const char *target, *group, *param;
+    const char *target_label, *group_label, *count_label, *param_label;
+};
+const std::vector<TaskType>& task_types();
+
+class FormPanel : public QScrollArea {
+    Q_OBJECT
+public:
+    FormPanel(Editor& editor, Names& names, QWidget* parent = nullptr);
+
+    // Whether there is a form for this record.
+    bool can_show(const std::string& kind_table, qlonglong key) const;
+    void show_record(const std::string& kind_table, qlonglong key);
+    void clear();
+
+    // Missions
+    bool add_task(int type);
+    bool add_giver(qlonglong object);  // the object offers and accepts the mission
+    // Items
+    bool add_skill(qlonglong skill);
+
+signals:
+    void open_record(const std::string& kind_table, qlonglong key);
+    void separate_component(int64_t registry_rowid);
+
+private:
+    struct Place { std::string table; int64_t rowid = 0; std::string column; };
+    using Choices = std::vector<std::pair<QVariant, QString>>;
+
+    void build();
+    void build_mission();
+    void build_item();
+    std::string layout_of_rows() const;  // when it changes, the form is built again
+
+    QFormLayout* group(const QString& title);
+    void add(QFormLayout* form, const QString& label, QWidget* field);
+    QVariant stored(const Place& p) const;
+    void store(const Place& p, const QVariant& value);
+
+    QWidget* line(const Place& p, const QString& tip = {});
+    QWidget* flag(const Place& p, const QString& text);
+    QWidget* choice(const Place& p, const Choices& choices);
+    QWidget* suggestions(const Place& p);  // text, with the values other rows have
+    QWidget* reference(const Place& p, const std::string& table, const std::string& key);
+    QWidget* id_list(const Place& p, const std::string& table);  // "1, 2, 3" with their names
+    QWidget* text(const PhraseKind& kind, qlonglong key);
+    QWidget* button(const QString& text, std::function<void()> action);
+    QWidget* row_of(std::initializer_list<QWidget*> widgets);
+
+    std::optional<int64_t> rowid_of(const std::string& table, const std::string& column, qlonglong key) const;
+    std::vector<int64_t> rowids_of(const std::string& table, const std::string& column, qlonglong key) const;
+
+    Editor& editor_;
+    DbManager& db_;
+    Names& names_;
+    std::string kind_;
+    qlonglong key_ = -1;
+    std::string built_;
+    QWidget* page_ = nullptr;
+    std::vector<std::function<void()>> refresh_;  // show what is stored now
+};
+
+} // namespace cdclient_manager
