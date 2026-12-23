@@ -760,6 +760,45 @@ static void test_enemy(const char* path) {
     CHECK(compare(db, original).empty());
 }
 
+static void test_item_set(const char* path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("set.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    FormPanel form(editor, names);
+    std::vector<qlonglong> sets;
+    db.query("SELECT setID FROM ItemSets;", [&](sqlite3_stmt* s) { sets.push_back(sqlite3_column_int64(s, 0)); });
+    for (qlonglong id : sets) form.show_record("ItemSets", id);
+    CHECK(sets.size() > 40 && undo.count() == 0 && compare(db, original).empty());
+
+    form.show_record("ItemSets", 2);  // Engineer, rank 1: 7356, 7370, 7382, 7394
+    CHECK(form.outfit().size() == 4);
+    auto ids = [&] { return one(db, "SELECT itemIDs FROM ItemSets WHERE setID=2").toString(); };
+    CHECK(form.add_piece(6086) && !form.add_piece(6086) && ids() == "7356, 7370, 7382, 7394, 6086");
+    CHECK(form.remove_piece(7370) && !form.remove_piece(7370) && ids() == "7356, 7382, 7394, 6086");
+    // A first bonus makes a skill set; the next one goes into the same.
+    CHECK(!one(db, "SELECT skillSetWith2 FROM ItemSets WHERE setID=2").isValid());
+    CHECK(form.add_bonus(2, 361) && form.add_bonus(2, 362) && !form.add_bonus(7, 361));
+    CHECK(one(db, "SELECT group_concat(k.SkillID) FROM ItemSets i JOIN ItemSetSkills k ON k.SkillSetID=i.skillSetWith2 WHERE i.setID=2") == "361,362");
+    CHECK(one(db, "SELECT count(*) FROM ItemSets WHERE skillSetWith2=(SELECT skillSetWith2 FROM ItemSets WHERE setID=2)") == "1");
+    // One's own copy of a bonus that two sets have
+    const qlonglong shared = one(db, "SELECT skillSetWith4 FROM ItemSets WHERE skillSetWith4>0 GROUP BY 1 HAVING count(*)>1 LIMIT 1").toLongLong();
+    const qlonglong user = one(db, "SELECT min(setID) FROM ItemSets WHERE skillSetWith4=" + std::to_string(shared)).toLongLong();
+    auto skills = [&] { return one(db, "SELECT group_concat(k.SkillID) FROM ItemSets i JOIN ItemSetSkills k ON k.SkillSetID=i.skillSetWith4 WHERE i.setID=" + std::to_string(user)).toString(); };
+    const QString before = skills();
+    form.show_record("ItemSets", user);
+    CHECK(shared > 0 && form.own_bonus(4) && skills() == before && !before.isEmpty());
+    CHECK(one(db, "SELECT skillSetWith4 FROM ItemSets WHERE setID=" + std::to_string(user)).toLongLong() != shared);
+    while (undo.canUndo()) undo.undo();
+    CHECK(compare(db, original).empty());
+}
+
 static void test_lists(const char* path) {
     DbManager db;
     db.open(path, false);
@@ -829,6 +868,7 @@ int main(int argc, char** argv) {
         test_records(argv[1]);
         test_npc(argv[1]);
         test_enemy(argv[1]);
+        test_item_set(argv[1]);
         test_lists(argv[1]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
     }

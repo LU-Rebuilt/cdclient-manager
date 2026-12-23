@@ -28,11 +28,12 @@ QString decal_file(DbManager& db, const QString& res, const char* table, int id)
 
 constexpr int kSkin = 2;  // of BrickColors: Bright yellow
 
-QVariant given(const QVariant& v) { return v.isValid() && v.toInt() >= 0 ? v : QVariant(); }
+QVariant given(const QVariant& v) { return v.isValid() && v.toInt() >= 0 && v.toInt() < 0x7ffd ? v : QVariant(); }  // above: changing colors
 
 struct Item {
     qlonglong lot;
     QString slot, model;
+    int shader = 0;  // mapShaders.id
     QVariant color, decal, place;  // color and decal: none if NULL or -1
 };
 
@@ -40,11 +41,11 @@ std::vector<Item> items_of(DbManager& db, const std::vector<qlonglong>& lots) {
     std::vector<Item> out;
     for (qlonglong lot : lots)
         try {
-            db.query("SELECT i.equipLocation, r.render_asset, i.color1, i.decal, i.offsetGroupID FROM ComponentsRegistry c"
+            db.query("SELECT i.equipLocation, r.render_asset, i.color1, i.decal, i.offsetGroupID, r.shader_id FROM ComponentsRegistry c"
                      " JOIN ItemComponent i ON i.id=c.component_id LEFT JOIN ComponentsRegistry k ON k.id=c.id AND +k.component_type=2"
                      " LEFT JOIN RenderComponent r ON r.id=k.component_id WHERE c.id=? AND +c.component_type=11 LIMIT 1;",
                      [&](sqlite3_stmt* s) {
-                         out.push_back({lot, db.text(s, 0), db.text(s, 1), given(db.value(s, 2)), given(db.value(s, 3)), db.value(s, 4)});
+                         out.push_back({lot, db.text(s, 0), db.text(s, 1), sqlite3_column_int(s, 5), given(db.value(s, 2)), given(db.value(s, 3)), db.value(s, 4)});
                      }, {lot});
         } catch (const DbError&) {}
     return out;
@@ -161,7 +162,7 @@ QStringList dress_minifig(nif_viewer::NifGLWidget& view, DbManager& db, const QS
             nif.clear();
         }
         if (i.slot.isEmpty() || nif.isEmpty() || !view.attach(nif_viewer::bytesOf(nif), nif, i.slot.toStdString(), place_of(db, i.place),
-                                                           i.color.isValid() ? std::optional(brick_color(db, i.color.toInt())) : std::nullopt))
+                                                           i.color.isValid() ? std::optional(brick_color(db, i.color.toInt())) : std::nullopt, i.shader))
             missing << QString("item %1").arg(i.lot);
     }
     if (look.hairstyle >= 1 && look.hairstyle <= 10 && !hat) {  // a hat hides the hair; the client has no others

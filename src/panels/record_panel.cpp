@@ -430,9 +430,14 @@ void RecordPanel::fill_view() {
     if (views_->currentWidget() == sources_) sources_->show_item(key_);
     if (views_->currentWidget() == preview_) preview_->show_object(key_);
     if (views_->currentWidget() == form_page_) {
-        const bool object = std::string(kind().table) == "Objects";
-        beside_form_->setVisible(object);
-        if (object) beside_form_->show_object(key_);
+        const std::string table = kind().table;
+        beside_form_->setVisible(table == "Objects" || table == "ItemSets");
+        if (table == "Objects") beside_form_->show_object(key_);
+        if (table == "ItemSets") {
+            MinifigLook look;
+            look.wears = form_->outfit();
+            beside_form_->show_minifig(look);
+        }
     }
     if (views_->currentWidget() == chain_) chain_->show_mission(key_);
 }

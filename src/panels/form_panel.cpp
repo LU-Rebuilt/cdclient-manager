@@ -93,6 +93,7 @@ static Component component_of(DbManager& db, qlonglong object, int type) {
 bool FormPanel::can_show(const std::string& kind_table, qlonglong key) const {
     if (!db_.is_open() || key < 0) return false;
     if (kind_table == "Missions") return rowid_of("Missions", "id", key).has_value();
+    if (kind_table == "ItemSets") return rowid_of("ItemSets", "setID", key).has_value();
     if (kind_table != "Objects" || !rowid_of("Objects", "id", key)) return false;
     const Component item = component_of(db_, key, 11), smash = component_of(db_, key, 7);
     return (item.id > 0 && rowid_of("ItemComponent", "id", item.id)) || (smash.id > 0 && rowid_of("DestructibleComponent", "id", smash.id));
@@ -130,6 +131,13 @@ std::string FormPanel::layout_of_rows() const {
         }, {key_});
         db_.query("SELECT r.id FROM MissionNPCComponent n JOIN ComponentsRegistry r ON r.component_id=n.id AND r.component_type=73 WHERE n.missionID=?;",
                   [&](sqlite3_stmt* s) { out += "n" + std::to_string(sqlite3_column_int(s, 0)); }, {key_});
+    } else if (kind_ == "ItemSets") {
+        list("ItemSets", "setID", key_);
+        for (int n = 2; n <= 6; ++n) {
+            const qlonglong skills = db_.first("SELECT skillSetWith" + std::to_string(n) + " FROM ItemSets WHERE setID=? LIMIT 1;", {key_}).toLongLong();
+            out += "|s" + std::to_string(skills);
+            if (skills > 0) list("ItemSetSkills", "SkillSetID", skills);
+        }
     } else {
         for (int type : {2, 7, 11, 31, 60}) {
             const Component c = component_of(db_, key_, type);
@@ -146,6 +154,7 @@ void FormPanel::build() {
     page_ = new QWidget;
     new QVBoxLayout(page_);
     if (kind_ == "Missions") build_mission();
+    else if (kind_ == "ItemSets") build_set();
     else if (const Component item = component_of(db_, key_, 11); item.id > 0 && rowid_of("ItemComponent", "id", item.id)) build_item();
     else build_enemy();
     static_cast<QVBoxLayout*>(page_->layout())->addStretch();
@@ -861,6 +870,152 @@ bool FormPanel::add_combat() {
 bool FormPanel::add_wander() {
     return add_component(31, "MovementAIComponent", {{"MovementType", "Wander"}, {"WanderChance", 90.0}, {"WanderDelayMin", 3.0}, {"WanderDelayMax", 6.0},
                                                      {"WanderSpeed", 0.5}, {"WanderRadius", 8.0}});
+}
+
+// ---- item sets --------------------------------------------------------------
+
+std::vector<qlonglong> FormPanel::pieces() const {
+    std::vector<qlonglong> out;
+    static const QRegularExpression separators("[,\\s]+");
+    for (const QString& id : db_.first("SELECT itemIDs FROM ItemSets WHERE setID=? LIMIT 1;", {key_}).toString().split(separators, Qt::SkipEmptyParts))
+        out.push_back(id.toLongLong());
+    return out;
+}
+
+static QString slot_of(DbManager& db, qlonglong item) {
+    return db.first("SELECT i.equipLocation FROM ComponentsRegistry c JOIN ItemComponent i ON i.id=c.component_id WHERE c.id=? AND +c.component_type=11 LIMIT 1;", {item}).toString();
+}
+
+std::vector<qlonglong> FormPanel::outfit() const {
+    std::vector<qlonglong> out;
+    if (kind_ != "ItemSets") return out;
+    QStringList slots_taken;
+    for (qlonglong item : pieces()) {
+        const QString where = slot_of(db_, item);
+        if (where.isEmpty() || slots_taken.contains(where)) continue;
+        slots_taken << where;
+        out.push_back(item);
+    }
+    return out;
+}
+
+void FormPanel::build_set() {
+    const auto row = rowid_of("ItemSets", "setID", key_);
+    if (!row) return;
+    auto at = [&](const std::string& column) { return Place{"ItemSets", *row, column}; };
+    auto* form = group("Item set");
+    add(form, "Name", text(phrase_kind("ItemSets", "kitName"), key_));
+    add(form, "Faction", choice(at("kitType"), {{1, "Sentinels"}, {2, "Assembly"}, {3, "Paradox"}, {4, "Venture League"}, {5, "Others"}, {0, "Ninjago"}}));
+    add(form, "Rank", choice(at("kitRank"), {{0, "none"}, {1, "1"}, {2, "2"}, {3, "3"}}));
+    add(form, "Icon", reference(at("kitImage"), "Icons", "IconID"));
+    add(form, "Only with feature", suggestions(at("gate_version")));
+
+    form = group("Pieces");
+    auto* tree = new QTreeWidget;
+    tree->setHeaderLabels({"Item", "Worn on", "Number"});
+    tree->setRootIsDecorated(false);
+    tree->setFixedHeight(200);
+    tree->header()->setStretchLastSection(false);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) { emit open_record("Objects", item->data(2, Qt::DisplayRole).toLongLong()); });
+    auto refresh = [=, this] {
+        tree->clear();
+        for (qlonglong id : pieces()) {
+            const bool there = rowid_of("Objects", "id", id).has_value();
+            auto* item = new QTreeWidgetItem(tree, {there ? names_.name("Objects", id) : "not in this database", slot_of(db_, id)});
+            item->setData(2, Qt::DisplayRole, id);
+            if (!there) item->setForeground(0, Qt::gray);
+        }
+    };
+    refresh();
+    refresh_.push_back(refresh);
+    form->addRow(tree);
+    form->addRow(row_of({button("Add item…", [this] { if (const auto id = pick(this, names_, "Objects", "id")) add_piece(*id); }),
+                         button("Remove", [this, tree] { if (auto* item = tree->currentItem()) remove_piece(item->data(2, Qt::DisplayRole).toLongLong()); }),
+                         new QLabel("Several pieces for one slot: any of them counts.")}));
+
+    for (int n = 2; n <= 6; ++n) {
+        form = group(QString("Bonus with %1 pieces").arg(n));
+        const qlonglong skills = stored(at("skillSetWith" + std::to_string(n))).toLongLong();
+        if (skills > 0) {
+            QStringList others;
+            db_.query("SELECT setID FROM ItemSets WHERE setID<>? AND ? IN (skillSetWith2, skillSetWith3, skillSetWith4, skillSetWith5, skillSetWith6);", [&](sqlite3_stmt* s) {
+                const qlonglong set = sqlite3_column_int64(s, 0);
+                others << QString("%1 %2").arg(set).arg(names_.name("ItemSets", set));
+            }, {key_, skills});
+            if (!others.isEmpty())
+                form->addRow(row_of({new QLabel("Also the bonus of " + others.join(", ") + ": an edit here changes that too."), button("Give this one its own copy", [this, n] { own_bonus(n); })}));
+            for (int64_t skill : rowids_of("ItemSetSkills", "SkillSetID", skills)) {
+                auto* what = new QLabel;  // "+2 AP"
+                what->setWordWrap(true);
+                what->setStyleSheet("color: gray;");
+                auto tell = [=, this] {
+                    const qlonglong id = stored({"ItemSetSkills", skill, "SkillID"}).toLongLong();
+                    what->setText(names_.phrase(QString("SkillBehavior_%1_descriptionUI").arg(id)).simplified());
+                    what->setVisible(!what->text().isEmpty());
+                };
+                tell();
+                refresh_.push_back(tell);
+                auto* one = row_of({reference({"ItemSetSkills", skill, "SkillID"}, "SkillBehavior", "skillID"),
+                                    button("Remove", [this, skill] { editor_.remove("ItemSetSkills", {skill}); })});
+                static_cast<QHBoxLayout*>(one->layout())->setStretch(0, 1);
+                form->addRow(one);
+                form->addRow(what);
+            }
+        }
+        form->addRow(button("Add skill…", [this, n] {
+            if (const auto skill = pick(this, names_, "SkillBehavior", "skillID")) add_bonus(n, *skill);
+        }));
+    }
+    auto* note = new QLabel("Bonuses add up: with four pieces a player has those for two, three and four.");
+    note->setWordWrap(true);
+    page_->layout()->addWidget(note);
+}
+
+bool FormPanel::add_piece(qlonglong item) {
+    const auto row = rowid_of("ItemSets", "setID", key_);
+    auto all = pieces();
+    if (!row || std::find(all.begin(), all.end(), item) != all.end()) return false;
+    const QString now = stored({"ItemSets", *row, "itemIDs"}).toString().trimmed();
+    return editor_.set("ItemSets", *row, "itemIDs", now.isEmpty() ? QString::number(item) : now + ", " + QString::number(item));
+}
+
+bool FormPanel::remove_piece(qlonglong item) {
+    const auto row = rowid_of("ItemSets", "setID", key_);
+    if (!row) return false;
+    QStringList left;
+    bool found = false;
+    for (qlonglong id : pieces()) {
+        if (id == item) found = true;
+        else left << QString::number(id);
+    }
+    return found && editor_.set("ItemSets", *row, "itemIDs", left.join(", "));
+}
+
+bool FormPanel::add_bonus(int pieces, qlonglong skill) {
+    const auto row = rowid_of("ItemSets", "setID", key_);
+    const std::string column = "skillSetWith" + std::to_string(pieces);
+    if (!row || pieces < 2 || pieces > 6) return false;
+    return editor_.run("Add set bonus", [&](Batch& b) {
+        qlonglong set = stored({"ItemSets", *row, column}).toLongLong();
+        if (set <= 0) {
+            set = db_.first("SELECT COALESCE(MAX(SkillSetID),0)+1 FROM ItemSetSkills;").toLongLong();
+            b.set("ItemSets", *row, column, set);
+        }
+        b.insert("ItemSetSkills", {{"SkillSetID", set}, {"SkillID", skill}, {"SkillCastType", 1}});
+    });
+}
+
+bool FormPanel::own_bonus(int pieces) {
+    const auto row = rowid_of("ItemSets", "setID", key_);
+    const std::string column = "skillSetWith" + std::to_string(pieces);
+    const qlonglong old = row ? stored({"ItemSets", *row, column}).toLongLong() : 0;
+    if (old <= 0) return false;
+    return editor_.run("Own set bonus", [&](Batch& b) {
+        const qlonglong set = db_.first("SELECT MAX(SkillSetID)+1 FROM ItemSetSkills;").toLongLong();
+        for (int64_t skill : rowids_of("ItemSetSkills", "SkillSetID", old)) b.duplicate("ItemSetSkills", skill, {{"SkillSetID", set}});
+        b.set("ItemSets", *row, column, set);
+    });
 }
 
 } // namespace cdclient_manager
