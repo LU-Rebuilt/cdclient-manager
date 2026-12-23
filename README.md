@@ -13,6 +13,7 @@ Qt6-based CDClient database manager for LEGO Universe.
   - **Chain** — For any mission: a map of the missions it needs and those that need it, with what can never be started
   - **Enemies and other things to smash** have a form: health, faction, how they fight and walk, skills with how often each is used, and drops with their chances
   - **Item sets** have a form: pieces, and the bonus for each number of them, with a minifig wearing the set
+  - **Activities** have a form: players, cost, and what each score gives, with chances and coins
   - Missions and items also have a form: tasks, rewards, NPCs and what is said; or price, skills, look and set
   - Game text (names, descriptions, mission text) is edited here too, in every language of `locale.xml`
 - **Lists** — Ready-made lists that join the tables: items, bricks, everything that can be smashed, NPCs, vendors, what each loot matrix gives and how likely, scripts, models, physics. Most follow the views of LEGO's own database. Filter, sort, save as `.csv`; double-click opens the object

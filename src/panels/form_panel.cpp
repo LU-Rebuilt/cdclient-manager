@@ -94,6 +94,7 @@ bool FormPanel::can_show(const std::string& kind_table, qlonglong key) const {
     if (!db_.is_open() || key < 0) return false;
     if (kind_table == "Missions") return rowid_of("Missions", "id", key).has_value();
     if (kind_table == "ItemSets") return rowid_of("ItemSets", "setID", key).has_value();
+    if (kind_table == "Activities") return rowid_of("Activities", "ActivityID", key).has_value();
     if (kind_table != "Objects" || !rowid_of("Objects", "id", key)) return false;
     const Component item = component_of(db_, key, 11), smash = component_of(db_, key, 7);
     return (item.id > 0 && rowid_of("ItemComponent", "id", item.id)) || (smash.id > 0 && rowid_of("DestructibleComponent", "id", smash.id));
@@ -131,6 +132,12 @@ std::string FormPanel::layout_of_rows() const {
         }, {key_});
         db_.query("SELECT r.id FROM MissionNPCComponent n JOIN ComponentsRegistry r ON r.component_id=n.id AND r.component_type=73 WHERE n.missionID=?;",
                   [&](sqlite3_stmt* s) { out += "n" + std::to_string(sqlite3_column_int(s, 0)); }, {key_});
+    } else if (kind_ == "Activities") {
+        list("Activities", "ActivityID", key_);
+        list("ActivityText", "activityID", key_);
+        // In the order of the scores; and what they mean depends on the kind
+        db_.query("SELECT rowid FROM ActivityRewards WHERE objectTemplate=? ORDER BY activityRating, rowid;", [&](sqlite3_stmt* s) { out += "r" + std::to_string(sqlite3_column_int64(s, 0)); }, {key_});
+        out += "b" + db_.first("SELECT leaderboardType FROM Activities WHERE ActivityID=? LIMIT 1;", {key_}).toString().toStdString();
     } else if (kind_ == "ItemSets") {
         list("ItemSets", "setID", key_);
         for (int n = 2; n <= 6; ++n) {
@@ -155,6 +162,7 @@ void FormPanel::build() {
     new QVBoxLayout(page_);
     if (kind_ == "Missions") build_mission();
     else if (kind_ == "ItemSets") build_set();
+    else if (kind_ == "Activities") build_activity();
     else if (const Component item = component_of(db_, key_, 11); item.id > 0 && rowid_of("ItemComponent", "id", item.id)) build_item();
     else build_enemy();
     static_cast<QVBoxLayout*>(page_->layout())->addStretch();
@@ -835,8 +843,11 @@ QWidget* FormPanel::coins(const Place& index, const Place& level) {
             text = "no such table";
             // The row of its own level, else of level 1
             db_.query("SELECT minvalue, maxvalue FROM CurrencyTable WHERE currencyIndex=? AND npcminlevel IN (?,1) ORDER BY npcminlevel=1 LIMIT 1;",
-                      [&](sqlite3_stmt* s) { text = QString("%1 to %2 coins").arg(sqlite3_column_int(s, 0)).arg(sqlite3_column_int(s, 1)); },
-                      {table, stored(level).toInt()});
+                      [&](sqlite3_stmt* s) {
+                          const int least = sqlite3_column_int(s, 0), most = sqlite3_column_int(s, 1);
+                          text = least == most ? QString("%1 coins").arg(least) : QString("%1 to %2 coins").arg(least).arg(most);
+                      },
+                      {table, level.table.empty() ? 1 : stored(level).toInt()});
         }
         label->setText(text);
     };
@@ -1015,6 +1026,135 @@ bool FormPanel::own_bonus(int pieces) {
         const qlonglong set = db_.first("SELECT MAX(SkillSetID)+1 FROM ItemSetSkills;").toLongLong();
         for (int64_t skill : rowids_of("ItemSetSkills", "SkillSetID", old)) b.duplicate("ItemSetSkills", skill, {{"SkillSetID", set}});
         b.set("ItemSets", *row, column, set);
+    });
+}
+
+// ---- activities -------------------------------------------------------------
+
+void FormPanel::build_activity() {
+    const auto row = rowid_of("Activities", "ActivityID", key_);
+    if (!row) return;
+    auto at = [&](const char* column) { return Place{"Activities", *row, column}; };
+    auto range = [&](const char* a, const char* b) { return row_of({new QLabel("from"), line(at(a)), new QLabel("to"), line(at(b))}); };
+    constexpr int kRace = 1;
+    const bool race = stored(at("leaderboardType")).isValid() && stored(at("leaderboardType")).toInt() == kRace;
+
+    auto* form = group("Activity");
+    add(form, "Name", text(phrase_kind("Activities", "ActivityName"), key_));
+    add(form, "Leaderboard", choice(at("leaderboardType"), {{QVariant(), "none"}, {0, "Shooting gallery"}, {kRace, "Car race"}, {2, "Monument race"}, {3, "Foot race"},
+                                                             {5, "Survival"}, {6, "Survival, Nimbus Station"}, {7, "Donations"}}));
+    add(form, "In a zone of its own", reference(at("instanceMapID"), "ZoneTable", "zoneID"));
+    add(form, "Only with feature", suggestions(at("gate_version")));
+    add(form, "", row_of({flag(at("showUIRewards"), "Shows the rewards at the end"), flag(at("noTeamLootOnDeath"), "Drops are for one player, not the team")}));
+
+    form = group("Players");
+    add(form, "Teams", range("minTeams", "maxTeams"));
+    add(form, "Players in a team", range("minTeamSize", "maxTeamSize"));
+    add(form, "Waits for others", row_of({line(at("waitTime")), new QLabel("ms, then starts after"), line(at("startDelay")), new QLabel("ms")}));
+    auto* cost = row_of({reference(at("optionalCostLOT"), "Objects", "id"), new QLabel("×"), line(at("optionalCostCount"))});
+    static_cast<QHBoxLayout*>(cost->layout())->setStretch(0, 1);
+    add(form, "Costs", cost);
+
+    std::vector<int64_t> rewards;
+    db_.query("SELECT rowid FROM ActivityRewards WHERE objectTemplate=? ORDER BY activityRating, rowid;", [&](sqlite3_stmt* s) { rewards.push_back(sqlite3_column_int64(s, 0)); }, {key_});
+    form = group("Rewards");
+    auto* rule = new QLabel(race ? "The score of a race is the number of players times ten, plus the place: 42 is the second of four."
+                                 : "A player gets the reward with the highest score that is not above their own.");
+    rule->setWordWrap(true);
+    form->addRow(rule);
+    for (int64_t reward : rewards) {
+        auto part = [&](const char* column) { return Place{"ActivityRewards", reward, column}; };
+        auto* score = line(part("activityRating"), "ActivityRewards.activityRating");
+        auto* matrix = line(part("LootMatrixIndex"), "Which items: see Loot & Vendors");
+        auto* money = line(part("CurrencyIndex"), "CurrencyTable.currencyIndex");
+        for (QWidget* w : {score, matrix, money}) w->setFixedWidth(70);
+        auto* means = new QLabel;
+        if (race) {
+            auto tell = [=, this] {
+                const int n = stored({"ActivityRewards", reward, "activityRating"}).toInt();
+                means->setText(n > 10 && n % 10 >= 1 && n % 10 <= n / 10 ? QString("%1 of %2").arg(n % 10).arg(n / 10) : "");
+            };
+            tell();
+            refresh_.push_back(tell);
+        }
+        auto* one = row_of({new QLabel(race ? "Score" : "From score"), score, means, new QLabel("loot matrix"), matrix, new QLabel("coins"), money,
+                            coins(part("CurrencyIndex"), {}), button("Remove", [this, reward] { editor_.remove("ActivityRewards", {reward}); })});
+        static_cast<QHBoxLayout*>(one->layout())->setStretch(7, 1);
+        form->addRow(one);
+        form->addRow(best_items(part("LootMatrixIndex")));
+    }
+    form->addRow(button("Add reward", [this] { add_reward(); }));
+
+    std::vector<std::string> texts;
+    if (db_.has_table("ActivityText"))
+        db_.query("SELECT type FROM ActivityText WHERE activityID=? ORDER BY length(type), type;", [&](sqlite3_stmt* s) { texts.push_back(db_.text(s, 0).toStdString()); }, {key_});
+    if (!texts.empty()) {
+        form = group("Texts");
+        for (const std::string& type : texts) {
+            // PhraseKind keeps pointers; the game has only a few such types.
+            static std::map<std::string, std::string> suffixes;
+            const std::string& suffix = suffixes.try_emplace(type, type + "_text").first->second;
+            add(form, QString::fromStdString(type), text({"ActivityText", suffix.c_str(), "", true}, key_));
+        }
+    }
+
+    form = group("Used by");
+    auto* tree = new QTreeWidget;
+    tree->setHeaderLabels({"Object", "As", "Number"});
+    tree->setRootIsDecorated(false);
+    tree->setFixedHeight(130);
+    tree->header()->setStretchLastSection(false);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) { emit open_record("Objects", item->data(2, Qt::DisplayRole).toLongLong()); });
+    auto use = [&](qlonglong object, const QString& as) {
+        auto* item = new QTreeWidgetItem(tree, {names_.name("Objects", object), as});
+        item->setData(2, Qt::DisplayRole, object);
+    };
+    // The component types whose component_id is an activity
+    db_.query("SELECT id, component_type FROM ComponentsRegistry WHERE component_type IN (19,39,71,103) AND component_id=? ORDER BY id;", [&](sqlite3_stmt* s) {
+        const ComponentType* type = component_type(sqlite3_column_int(s, 1));
+        use(sqlite3_column_int64(s, 0), type ? type->name : "");
+    }, {key_});
+    db_.query("SELECT c.id FROM ComponentsRegistry c JOIN RebuildComponent r ON r.id=c.component_id WHERE c.component_type=48 AND r.activityID=? ORDER BY c.id;",
+              [&](sqlite3_stmt* s) { use(sqlite3_column_int64(s, 0), "Quick Build"); }, {key_});
+    form->addRow(tree->topLevelItemCount() ? static_cast<QWidget*>(tree) : new QLabel("No object. A zone's own control object can still use it."));
+    if (!tree->topLevelItemCount()) delete tree;
+}
+
+QWidget* FormPanel::best_items(const Place& matrix) {
+    auto* label = new QLabel;
+    label->setWordWrap(true);
+    label->setStyleSheet("color: gray;");
+    auto refresh = [=, this] {
+        const qlonglong index = stored(matrix).toLongLong();
+        const auto items = index > 0 ? contents_of(db_, index) : std::vector<std::pair<qlonglong, double>>();
+        QStringList best;
+        for (const auto& [lot, chance] : items) {
+            if (best.size() == 5) {
+                best << QString("and %1 more").arg(items.size() - 5);
+                break;
+            }
+            best << names_.name("Objects", lot) + " " + chance_text(chance);
+        }
+        label->setText(best.isEmpty() && index > 0 ? "no items" : best.join("  ·  "));
+        label->setVisible(!label->text().isEmpty());
+    };
+    refresh();
+    refresh_.push_back(refresh);
+    return label;
+}
+
+bool FormPanel::add_reward() {
+    const qlonglong activity = key_;
+    return editor_.run("Add reward", [&](Batch& b) {
+        const qlonglong index = db_.first("SELECT COALESCE(MAX(ActivityRewardIndex),0)+1 FROM ActivityRewards;").toLongLong();
+        const QVariant last = db_.first("SELECT rowid FROM ActivityRewards WHERE objectTemplate=? ORDER BY activityRating DESC, rowid DESC LIMIT 1;", {activity});
+        if (last.isValid()) {
+            const int score = stored({"ActivityRewards", last.toLongLong(), "activityRating"}).toInt();
+            b.duplicate("ActivityRewards", last.toLongLong(), {{"ActivityRewardIndex", index}, {"activityRating", score + 1}});
+        } else {
+            b.insert("ActivityRewards", {{"objectTemplate", activity}, {"ActivityRewardIndex", index}, {"activityRating", 1}, {"ChallengeRating", 1}});
+        }
     });
 }
 

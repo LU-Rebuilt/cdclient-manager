@@ -236,7 +236,7 @@ const Source* source(const std::string& table) {
         {"Missions", "id", "defined_type || ' / ' || COALESCE(defined_subtype,'')", "Missions_%1_name"},
         {"SkillBehavior", "skillID", "", "SkillBehavior_%1_name"},
         {"ZoneTable", "zoneID", "COALESCE(NULLIF(DisplayDescription,''), zoneName)", "ZoneTable_%1_DisplayDescription"},
-        {"Activities", "ActivityID", "", "Activities_%1_ActivityName"},
+        {"Activities", "ActivityID", "(SELECT description FROM ActivityRewards WHERE objectTemplate=ActivityID AND description<>'' LIMIT 1)", "Activities_%1_ActivityName"},
         {"ItemSets", "setID", "", "ItemSets_%1_kitName"},
         {"Icons", "IconID", "COALESCE(NULLIF(IconName,''), IconPath)", ""},
         {"BehaviorEffect", "effectID", "COALESCE(NULLIF(effectName,''), effectType)", ""},

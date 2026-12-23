@@ -21,6 +21,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -799,6 +800,45 @@ static void test_item_set(const char* path) {
     CHECK(compare(db, original).empty());
 }
 
+static void test_activity(const char* path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("activity.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    FormPanel form(editor, names);
+    std::vector<qlonglong> all;
+    db.query("SELECT ActivityID FROM Activities;", [&](sqlite3_stmt* s) { all.push_back(sqlite3_column_int64(s, 0)); });
+    for (qlonglong id : all) {
+        CHECK(form.can_show("Activities", id));
+        form.show_record("Activities", id);
+    }
+    CHECK(all.size() > 150 && undo.count() == 0 && compare(db, original).empty());
+    auto labels = [&](const QString& text) {
+        int n = 0;
+        for (auto* l : form.findChildren<QLabel*>()) n += l->text() == text;
+        return n;
+    };
+    form.show_record("Activities", 39);  // Keelhaul Canyon Racetrack, two to six players
+    CHECK(names.name("Activities", 37).startsWith("PvP Siege") && names.all("Activities", "ActivityID")[37].startsWith("PvP Siege"));
+    CHECK(labels("250 coins") == 2 && labels("1 of 2") == 1 && labels("6 of 6") == 1 && labels("Score") == 20);
+    form.show_record("Activities", 1);  // Avant Gardens Monument Race: -1, 3000, 5000, 8000
+    CHECK(labels("From score") == 4 && labels("3 to 5 coins") == 4);
+    CHECK(form.add_reward());
+    CHECK(one(db, "SELECT max(activityRating) FROM ActivityRewards WHERE objectTemplate=1") == "8001");
+    CHECK(one(db, "SELECT count(*)-count(DISTINCT ActivityRewardIndex) FROM ActivityRewards") == one(db, "SELECT count(*)-count(DISTINCT ActivityRewardIndex) FROM (SELECT * FROM ActivityRewards WHERE NOT (objectTemplate=1 AND activityRating=8001))"));
+    const qlonglong bare = one(db, "SELECT ActivityID FROM Activities WHERE ActivityID NOT IN (SELECT objectTemplate FROM ActivityRewards) LIMIT 1").toLongLong();
+    form.show_record("Activities", bare);
+    CHECK(bare > 0 && form.add_reward() && one(db, "SELECT activityRating FROM ActivityRewards WHERE objectTemplate=" + std::to_string(bare)) == "1");
+    while (undo.canUndo()) undo.undo();
+    CHECK(compare(db, original).empty());
+}
+
 static void test_lists(const char* path) {
     DbManager db;
     db.open(path, false);
@@ -869,6 +909,7 @@ int main(int argc, char** argv) {
         test_npc(argv[1]);
         test_enemy(argv[1]);
         test_item_set(argv[1]);
+        test_activity(argv[1]);
         test_lists(argv[1]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
     }
