@@ -16,6 +16,7 @@
 #include "panels/lists_panel.h"
 #include "panels/outline_view.h"
 #include "panels/record_panel.h"
+#include "panels/merge_panel.h"
 #include "panels/review_panel.h"
 #include "panels/table_view_panel.h"
 
@@ -191,6 +192,122 @@ static void test_compare() {
         old.open(before);
         old.exec(diff_sql(diffs));
     }
+    CHECK(compare(db, before).empty());
+}
+
+static void test_merge() {
+    QTemporaryDir dir;
+    auto file = [&](const char* name) { return dir.filePath(name).toStdString(); };
+    const std::string base = file("base.sqlite"), a = file("a.sqlite"), b = file("b.sqlite"), open = file("open.sqlite");
+    {
+        DbManager db;
+        db.open(base);
+        db.exec("CREATE TABLE Objects (id INT32, name TEXT4, type TEXT4);"
+                "INSERT INTO Objects VALUES (1,'one','t'),(2,'two','t'),(3,'three','t'),(4,'four','t');"
+                "CREATE TABLE ComponentsRegistry (id INT32, component_type INT32, component_id INT32);"
+                "INSERT INTO ComponentsRegistry VALUES (1,2,10),(1,11,5);"
+                "CREATE TABLE RenderComponent (id INT32, render_asset TEXT4); INSERT INTO RenderComponent VALUES (10,'x.nif');"
+                "CREATE TABLE ItemSets (setID INT32, itemIDs TEXT4); INSERT INTO ItemSets VALUES (1,'1,2');"
+                "CREATE TABLE LootMatrix (LootMatrixIndex INT32, LootTableIndex INT32, percent REAL, id INT32); INSERT INTO LootMatrix VALUES (1,1,0.1,1);");
+        for (const std::string& to : {a, b, open}) db.copy_to(to);
+    }
+    auto run = [](const std::string& path, const char* sql) { DbManager db; db.open(path); db.exec(sql); };
+    // Both edit object 2 in different columns, and object 3 in the same one; a removes object 4.
+    // Both make an object 5 with a model 11, and a line of loot with the number 2.
+    run(a, "UPDATE Objects SET name='two a' WHERE id=2; UPDATE Objects SET name='three a' WHERE id=3; DELETE FROM Objects WHERE id=4;"
+           "INSERT INTO Objects VALUES (5,'five a','t'); INSERT INTO ComponentsRegistry VALUES (5,2,11); INSERT INTO RenderComponent VALUES (11,'a.nif');"
+           "INSERT INTO LootMatrix VALUES (1,2,0.5,2);");
+    run(b, "UPDATE Objects SET type='b' WHERE id=2; UPDATE Objects SET name='three b' WHERE id=3;"
+           "INSERT INTO Objects VALUES (5,'five b','t'); INSERT INTO ComponentsRegistry VALUES (5,2,11); INSERT INTO RenderComponent VALUES (11,'b.nif');"
+           "INSERT INTO ItemSets VALUES (2,'5, 1,55'); INSERT INTO LootMatrix VALUES (1,3,0.25,2);");
+    run(open, "UPDATE Objects SET type='mine' WHERE id=1;");
+    DbManager db;
+    db.open(open);
+    const std::vector<MergeSource> sources{{"a", a}, {"b", b}};
+    auto item = [](const MergePlan& plan, const char* table, qlonglong key, MergeItem::Kind kind, const char* column = "") {
+        for (const MergeItem& i : plan.items)
+            if (i.table == table && i.key.front().second.toLongLong() == key && i.kind == kind && i.column == column) return &i;
+        return static_cast<const MergeItem*>(nullptr);
+    };
+    using Kind = MergeItem::Kind;
+    MergePlan plan = plan_merge(db, base, sources);
+    const MergeItem *name = item(plan, "Objects", 2, Kind::Edit, "name"), *type = item(plan, "Objects", 2, Kind::Edit, "type"), *both = item(plan, "Objects", 3, Kind::Edit, "name");
+    CHECK(name && !name->conflict && name->choice == 0 && type && !type->conflict);
+    CHECK(both && both->conflict && both->choice == -1 && both->options.size() == 2);
+    const MergeItem *gone = item(plan, "Objects", 4, Kind::Remove), *five = item(plan, "Objects", 5, Kind::Add);
+    CHECK(gone && !gone->conflict && five && five->conflict && five->options.size() == 2);
+    CHECK(!item(plan, "Objects", 1, Kind::Edit, "type"));  // the open one's own change
+    std::set<std::string> clashes;
+    for (const NumberClash& c : plan.clashes) clashes.insert(c.table + std::to_string(c.number));
+    CHECK((clashes == std::set<std::string>{"Objects5", "RenderComponent11"}));
+
+    // A number of its own for each
+    const NewNumbers numbers = new_numbers(db, sources, plan.clashes);
+    CHECK(numbers.size() == 2 && numbers.at({1, "Objects", 5}) == 6 && numbers.at({1, "RenderComponent", 11}) == 12);
+    plan = plan_merge(db, base, sources, numbers);
+    CHECK(plan.clashes.empty());
+    db.copy_to(file("before.sqlite"));
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    CHECK(editor.run("Merge", [&](Batch& batch) { apply_merge(batch, plan); }) && undo.count() == 1);
+    auto text = [&](const std::string& sql) { return db.first(sql).toString(); };
+    CHECK(text("SELECT name || type FROM Objects WHERE id=2;") == "two ab" && text("SELECT name FROM Objects WHERE id=3;") == "three");
+    CHECK(text("SELECT name FROM Objects WHERE id=5;") == "five a" && text("SELECT name FROM Objects WHERE id=6;") == "five b");
+    CHECK(text("SELECT r.render_asset FROM ComponentsRegistry c JOIN RenderComponent r ON r.id=c.component_id WHERE c.id=6;") == "b.nif");
+    CHECK(text("SELECT r.render_asset FROM ComponentsRegistry c JOIN RenderComponent r ON r.id=c.component_id WHERE c.id=5;") == "a.nif");
+    CHECK(text("SELECT itemIDs FROM ItemSets WHERE setID=2;") == "6, 1,55");
+    CHECK(db.first("SELECT COUNT(*) FROM Objects WHERE id=4;").toInt() == 0 && text("SELECT type FROM Objects WHERE id=1;") == "mine");
+    CHECK(db.first("SELECT COUNT(*) = 3 AND COUNT(DISTINCT id) = 3 FROM LootMatrix;").toBool());
+    // What was taken is not offered again
+    const MergePlan again = plan_merge(db, base, sources, numbers);
+    CHECK(std::all_of(again.items.begin(), again.items.end(), [](const MergeItem& i) { return i.conflict; }));
+    undo.undo();
+    CHECK(compare(db, file("before.sqlite")).empty());
+
+    // Without the base nothing counts as removed
+    plan = plan_merge(db, "", {{"a", a}});
+    CHECK(plan.clashes.empty() && !item(plan, "Objects", 4, Kind::Remove) && item(plan, "Objects", 1, Kind::Edit, "type"));
+
+    // The same through the window
+    Names names(db);
+    MergePanel panel(editor, names);
+    CHECK(panel.set_base(QString::fromStdString(base)) && panel.add_source(QString::fromStdString(a)) && panel.add_source(QString::fromStdString(b)) && panel.compare());
+    panel.give_new_numbers();
+    CHECK(panel.plan().clashes.empty());
+    for (int i = 0; i < panel.tree()->topLevelItemCount(); ++i) panel.choose(panel.tree()->topLevelItem(i), 1);
+    CHECK(panel.merge() && text("SELECT name FROM Objects WHERE id=3;") == "three b" && text("SELECT name FROM Objects WHERE id=6;") == "five b");
+    undo.undo();
+    CHECK(compare(db, file("before.sqlite")).empty());
+}
+
+// Real databases: the open one and another client's
+static void test_merge_real(const char* path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("open.sqlite").toStdString(), other = dir.filePath("other.sqlite").toStdString(), before = dir.filePath("before.sqlite").toStdString();
+    for (const std::string& to : {copy, other, before}) {
+        CHECK(QFile::copy(path, QString::fromStdString(to)));
+        QFile::setPermissions(QString::fromStdString(to), QFile::ReadOwner | QFile::WriteOwner);
+    }
+    DbManager db;
+    db.open(copy);
+    MergePlan plan = plan_merge(db, before, {{"other", other}});
+    CHECK(plan.items.empty() && plan.clashes.empty());
+    for (const QString& n : plan.notes) std::printf("  %s\n", qPrintable(n));
+    {
+        DbManager changed;
+        changed.open(other);
+        changed.exec("UPDATE Missions SET reward_currency=reward_currency+1; DELETE FROM LootTable WHERE LootTableIndex=(SELECT MIN(LootTableIndex) FROM LootTable);"
+                     "UPDATE BehaviorParameter SET value=value+1 WHERE behaviorID < 2000; INSERT INTO ComponentsRegistry (id, component_type, component_id) VALUES (999999, 7, 1);");
+    }
+    plan = plan_merge(db, before, {{"other", other}});
+    CHECK(!plan.items.empty() && std::none_of(plan.items.begin(), plan.items.end(), [](const MergeItem& i) { return i.conflict; }));
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    int rows = 0;
+    CHECK(editor.run("Merge", [&](Batch& b) { rows = apply_merge(b, plan); }));
+    std::printf("  merged %d rows\n", rows);
+    CHECK(compare(db, other).empty());
+    undo.undo();
     CHECK(compare(db, before).empty());
 }
 
@@ -1205,6 +1322,7 @@ int main(int argc, char** argv) {
     test_open();
     test_rows();
     test_compare();
+    test_merge();
     test_locale();
     test_encodings();
     test_relations();
@@ -1216,6 +1334,7 @@ int main(int argc, char** argv) {
     if (argc > 1) {
         test_real(argv[1]);
         test_loot(argv[1]);
+        test_merge_real(argv[1]);
         test_records(argv[1]);
         test_npc(argv[1]);
         test_enemy(argv[1]);

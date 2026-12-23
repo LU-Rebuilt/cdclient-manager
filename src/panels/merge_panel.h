@@ -1,0 +1,67 @@
+#pragma once
+// merge_panel.h — "Merge": several CDClient databases beside the open one, and which of their
+// changes it takes over.
+
+#include "core/editor.h"
+#include "core/merge.h"
+#include "core/relations.h"
+
+#include <QCheckBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QTemporaryDir>
+#include <QTreeWidget>
+#include <QWidget>
+
+namespace cdclient_manager {
+
+class MergePanel : public QWidget {
+    Q_OBJECT
+public:
+    MergePanel(Editor& editor, Names& names, QWidget* parent = nullptr);
+
+    void reload();  // another database was opened
+    // .sqlite or the game's .fdb. An empty base: none.
+    bool set_base(const QString& path);
+    bool add_source(const QString& path);
+    bool compare();
+    // Take the version of a source (from 0), or keep the open database's (-1), for everything
+    // under a row of the tree.
+    void choose(QTreeWidgetItem* item, int source);
+    void give_new_numbers();
+    bool merge();
+
+    const MergePlan& plan() const { return plan_; }
+    QTreeWidget* tree() const { return tree_; }
+
+signals:
+    void status_message(const QString& msg);
+
+private:
+    std::string as_sqlite(const QString& path);
+    void show_plan();
+    void mark();
+    void forget();  // the comparison is out of date
+
+    Editor& editor_;
+    DbManager& db_;
+    Names& names_;
+    QTemporaryDir converted_;
+    int files_ = 0;
+    std::string base_;
+    std::vector<MergeSource> sources_;
+    NewNumbers numbers_;
+    MergePlan plan_;
+    bool merging_ = false;
+
+    QLineEdit* base_name_;
+    QListWidget* list_;
+    QLabel* about_;
+    QCheckBox* only_conflicts_;
+    QPushButton *remove_, *compare_, *renumber_, *merge_;
+    QTreeWidget* tree_;
+};
+
+} // namespace cdclient_manager

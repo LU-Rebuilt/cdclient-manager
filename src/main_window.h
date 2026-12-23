@@ -4,6 +4,7 @@
 #include "core/editor.h"
 #include "core/relations.h"
 #include "panels/record_panel.h"
+#include "panels/merge_panel.h"
 #include "panels/review_panel.h"
 #include "panels/levels_panel.h"
 #include "panels/lists_panel.h"
@@ -61,6 +62,7 @@ private:
     ListsPanel*          lists_panel_;
     LevelsPanel*         levels_panel_;
     ReviewPanel*         review_panel_;
+    MergePanel*          merge_panel_;
     PatchLogPanel*       patch_panel_;
     SchemaDiagramPanel*  diagram_panel_;
     LootManagerPanel*    loot_panel_;

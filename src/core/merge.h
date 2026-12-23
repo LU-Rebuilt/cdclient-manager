@@ -1,0 +1,68 @@
+#pragma once
+// merge.h — compares several CDClient databases and puts their changes into the open one.
+//
+// With the database they were all made from (the base), each one's own changes are known, also
+// removed rows. Without it, everything that differs from the open database counts as a change and
+// nothing counts as removed.
+
+#include "db_manager.h"
+
+#include <map>
+#include <tuple>
+
+namespace cdclient_manager {
+
+class Batch;
+
+struct MergeSource {
+    QString name;
+    std::string path;  // SQLite
+};
+
+struct MergeOption {
+    QVariant value;        // Edit: the cell
+    RowValues row;         // Add: the row, with the columns the open database has
+    std::vector<int> from; // the sources that have it
+};
+
+struct MergeItem {
+    enum class Kind { Add, Edit, Remove };
+    std::string table;
+    RowValues key;  // the columns that tell the rows of the table apart
+    Kind kind = Kind::Edit;
+    std::string column;  // Edit
+    bool has_base = false, has_mine = false;
+    QVariant base, mine;  // Edit: the cells
+    std::vector<MergeOption> options;
+    bool conflict = false;  // the sources disagree, or the open database has a change of its own
+    int choice = -1;        // which option is taken; -1: the open database stays as it is
+};
+
+// Two databases gave the same new number to different things.
+struct NumberClash {
+    std::string table, column;
+    qlonglong number = 0;
+    std::vector<int> who;  // sources; -1: the open database
+    bool can_change = true;  // whether everything that refers to the number is known
+};
+
+// (source, table, number) to the number it gets instead, there and wherever it is referred to.
+using NewNumbers = std::map<std::tuple<int, std::string, qlonglong>, qlonglong>;
+
+struct MergePlan {
+    std::vector<MergeItem> items;  // by table; the items of one row are together
+    std::vector<NumberClash> clashes;  // only known with a base
+    QStringList notes;  // what is not covered
+};
+
+// base: a path, or empty. Throws DbError.
+MergePlan plan_merge(DbManager& mine, const std::string& base, const std::vector<MergeSource>& sources, const NewNumbers& numbers = {});
+
+// `given` and a number for each clash: the next one above that no database uses. The open
+// database, or else the first source, keeps its own.
+NewNumbers new_numbers(DbManager& mine, const std::vector<MergeSource>& sources, const std::vector<NumberClash>& clashes, NewNumbers given = {});
+
+// Make the chosen changes. Returns how many rows changed.
+int apply_merge(Batch& batch, const MergePlan& plan);
+
+} // namespace cdclient_manager
