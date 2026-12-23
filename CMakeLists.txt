@@ -14,6 +14,12 @@ FetchContent_Declare(tool_common
 )
 FetchContent_MakeAvailable(tool_common)
 
+FetchContent_Declare(lu_assets
+    GIT_REPOSITORY https://github.com/LU-Rebuilt/lu-assets.git
+    GIT_TAG main
+)
+FetchContent_MakeAvailable(lu_assets)
+
 FetchContent_Declare(nlohmann_json
     GIT_REPOSITORY https://github.com/nlohmann/json.git
     GIT_TAG v3.11.3
@@ -31,19 +37,8 @@ set(SKILL_EDITOR ${skill_editor_SOURCE_DIR}/src)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Sql)
 
-# SQLite3 — try system, fall back to FetchContent
+# lu_assets brings SQLite (the system's, or its own copy)
 find_package(SQLite3 QUIET)
-if(NOT SQLite3_FOUND)
-    FetchContent_Declare(sqlite3
-        URL https://www.sqlite.org/2024/sqlite-amalgamation-3460100.zip
-    )
-    FetchContent_MakeAvailable(sqlite3)
-    add_library(sqlite3_lib STATIC ${sqlite3_SOURCE_DIR}/sqlite3.c)
-    target_include_directories(sqlite3_lib PUBLIC ${sqlite3_SOURCE_DIR})
-    if(NOT TARGET SQLite3::SQLite3)
-        add_library(SQLite3::SQLite3 ALIAS sqlite3_lib)
-    endif()
-endif()
 
 # Embed behavior_schema.json as a C byte array
 file(READ ${SKILL_EDITOR}/behavior_schema.json SCHEMA_HEX HEX)
@@ -69,10 +64,16 @@ add_executable(cdclient_manager
     src/core/schema_patcher.cpp                 src/core/schema_patcher.h
     src/core/sysdiagrams_decoder.cpp            src/core/sysdiagrams_decoder.h
     src/core/table_model.cpp                    src/core/table_model.h
-    src/core/undo_commands.cpp                  src/core/undo_commands.h
+    src/core/editor.cpp                         src/core/editor.h
+    src/core/relations.cpp                      src/core/relations.h
+    src/core/fdb_files.cpp                      src/core/fdb_files.h
+    src/core/compare.cpp                        src/core/compare.h
     # Panels: top-level tab widgets
     src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
     src/panels/patch_log_panel.cpp              src/panels/patch_log_panel.h
+    src/panels/picker.cpp                       src/panels/picker.h
+    src/panels/record_panel.cpp                 src/panels/record_panel.h
+    src/panels/review_panel.cpp                 src/panels/review_panel.h
     src/panels/schema_diagram_panel.cpp         src/panels/schema_diagram_panel.h
     # Loot & Vendors
     src/loot/loot_panel.cpp                     src/loot/loot_panel.h
@@ -93,9 +94,10 @@ add_executable(cdclient_manager
 )
 target_link_libraries(cdclient_manager PRIVATE
     qt_common
+    lu_assets
     Qt6::Widgets
     Qt6::Sql
-    SQLite3::SQLite3
+    SQLite::SQLite3
     nlohmann_json::nlohmann_json
 )
 target_include_directories(cdclient_manager PRIVATE
@@ -124,12 +126,19 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/schema_patcher.cpp
         src/core/sysdiagrams_decoder.cpp
         src/core/table_model.cpp                    src/core/table_model.h
-        src/core/undo_commands.cpp
+        src/core/editor.cpp                         src/core/editor.h
+        src/core/relations.cpp
+        src/core/fdb_files.cpp
+        src/core/compare.cpp
+        src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
+        src/panels/picker.cpp
+        src/panels/record_panel.cpp                 src/panels/record_panel.h
+        src/panels/review_panel.cpp                 src/panels/review_panel.h
         src/loot/loot_panel.cpp                     src/loot/loot_panel.h
         src/loot/object_loot_panel.cpp              src/loot/object_loot_panel.h
         src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
     )
     target_include_directories(cdclient_manager_tests PRIVATE src src/core)
-    target_link_libraries(cdclient_manager_tests PRIVATE Qt6::Widgets SQLite3::SQLite3)
+    target_link_libraries(cdclient_manager_tests PRIVATE lu_assets Qt6::Widgets SQLite::SQLite3)
     add_test(NAME cdclient_manager_tests COMMAND cdclient_manager_tests)
 endif()

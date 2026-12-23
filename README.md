@@ -6,12 +6,21 @@ Qt6-based CDClient database manager for LEGO Universe.
 
 ## Features
 
-- **Table Editor** — Browse and edit any CDClient table with full undo/redo; right-click a cell to set it to NULL
-- **Schema Patching** — Apply foreign key constraints and schema improvements from SQL scripts
-- **Schema Diagrams** — Decode and view sysdiagrams from the database
-- **Loot Editor** — Visual editors for loot tables, object loot, and vendor inventories
-- **Skill Editor** — The behavior tree editor, built from the skill-editor repo
-- **Patch Log** — View history of applied schema patches
+- **Objects & Missions** — One object, mission, skill, activity, zone, item set, buff, effect or precondition at a time, with its rows from the tables that describe it. Objects show their components: add or remove one, give an object its own copy of a shared one, or duplicate the whole object
+- **Tables** — Browse, filter, sort and edit any table. Right-click a cell to go to what it refers to, choose another by name, or see what uses the row
+- **Loot & Vendors** — Loot matrices, object loot and vendor stock
+- **Skill Editor** — The behavior tree editor, built from the [skill-editor](https://github.com/LU-Rebuilt/skill-editor) repo
+- **Changes & Checks** — What you changed since the backup, or how two databases differ, also as SQL; and references that lead nowhere
+- **Relations** and **ER Diagram** — The relations of the original database, from its own diagram, which can be added as foreign keys
+- Opens `.sqlite` and `cdclient.fdb`, and exports `cdclient.fdb`
+- Undo and redo for every edit (the skill editor has its own)
+
+### How files are treated
+
+- Edits are written to the SQLite file at once. Before that, the first time a file is opened, a copy is saved beside it as `<name>.before-edits.sqlite`. It is never overwritten
+- A `.fdb` is converted to a SQLite file that you name. The `.fdb` itself is not changed; use *File > Export as cdclient.fdb*
+- Text is kept in the encoding the file uses (the game's is Windows-1252) and exported as Windows-1252
+- Names come from the client's `locale.xml` when it is found beside the database, in `../locale/`, or loaded from the File menu. The names in it are not edited
 
 ## Building
 
@@ -24,6 +33,8 @@ cmake --build build --parallel
 
 Dependencies fetched automatically:
 - [tool-common](https://github.com/LU-Rebuilt/tool-common) — shared Qt widgets
+- [lu-assets](https://github.com/LU-Rebuilt/lu-assets) — `cdclient.fdb` reading and writing
+- [skill-editor](https://github.com/LU-Rebuilt/skill-editor) — the skill editor tab
 - [nlohmann/json](https://github.com/nlohmann/json) — JSON for behavior schema
 
 ## License

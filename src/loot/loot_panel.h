@@ -11,7 +11,8 @@
 //
 // All edits write directly to SQLite.  Undo/redo via QUndoStack passed from host.
 
-#include "core/db_manager.h"
+#include "core/editor.h"
+#include "core/relations.h"
 
 #include <QWidget>
 #include <QTreeWidget>
@@ -19,14 +20,13 @@
 #include <QLineEdit>
 #include <QLabel>
 #include <QSplitter>
-#include <QUndoStack>
 
 namespace cdclient_manager {
 
 class LootPanel : public QWidget {
     Q_OBJECT
 public:
-    explicit LootPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent = nullptr);
+    LootPanel(Editor& editor, Names& names, QWidget* parent = nullptr);
 
     void reload();
 
@@ -53,11 +53,10 @@ private:
     void populate_loot_table(int loot_table_index);
     void populate_rarity_table(int rarity_table_index);
     QString object_name(int lot);
-    // Run one change; on failure say so and return false.
-    bool change(const std::string& sql, const std::vector<QVariant>& values);
 
     DbManager& db_;
-    QUndoStack* undo_stack_;
+    Editor& editor_;
+    Names& names_;
 
     // Left — matrix list
     QLineEdit*   filter_edit_;

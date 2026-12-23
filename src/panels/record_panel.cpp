@@ -1,0 +1,513 @@
+#include "record_panel.h"
+#include "picker.h"
+
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QMenu>
+#include <QScrollBar>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <limits>
+
+namespace cdclient_manager {
+
+namespace {
+// On every item: its table and row. On a value: its column. On a section: what a new row gets.
+enum Role { TableRole = Qt::UserRole, RowRole, ColumnRole, RegistryRole, NewColumnRole, NewKeyRole };
+
+std::string equals(const std::string& column, qlonglong key) {
+    return DbManager::quoted(column) + " = " + std::to_string(key);
+}
+} // namespace
+
+const std::vector<RecordPanel::Kind>& RecordPanel::kinds() {
+    static const std::vector<Kind> list = {
+        {"Objects", "Objects", "id", {{"ObjectSkills", "objectTemplate", ""}, {"mapIcon", "LOT", ""}},
+         {{"NpcIcons", "LOT", ""}, {"RewardCodes", "attachmentLOT", ""}, {"TamingBuildPuzzles", "NPCLot", ""}}},
+        {"Missions", "Missions", "id", {{"MissionText", "id", ""}, {"MissionTasks", "id", "uid"}},
+         {{"MissionNPCComponent", "missionID", ""}, {"MissionEmail", "missionID", "ID"}}},
+        {"Skills", "SkillBehavior", "skillID", {}, {{"ObjectSkills", "skillID", ""}, {"ItemSetSkills", "SkillID", ""}}},
+        {"Activities", "Activities", "ActivityID", {{"ActivityRewards", "objectTemplate", ""}, {"ActivityText", "activityID", ""}},
+         {{"RebuildComponent", "activityID", ""}}},
+        {"Zones", "ZoneTable", "zoneID", {{"ZoneSummary", "zoneID", "_uniqueID"}, {"ZoneLoadingTips", "zoneid", "id"}},
+         {{"PropertyTemplate", "mapID", ""}, {"Activities", "instanceMapID", ""}, {"PropertyEntranceComponent", "mapID", ""}}},
+        {"Item sets", "ItemSets", "setID", {}, {}},
+        {"Buffs", "BuffDefinitions", "ID", {{"BuffParameters", "BuffID", ""}}, {}},
+        {"Effects", "BehaviorEffect", "effectID", {}, {{"BehaviorTemplate", "effectID", ""}}},
+        {"Preconditions", "Preconditions", "id", {}, {}},
+    };
+    return list;
+}
+
+RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
+    : QWidget(parent), editor_(editor), db_(editor.db()), names_(names) {
+    kind_box_ = new QComboBox;
+    for (const Kind& k : kinds()) kind_box_->addItem(k.title);
+    connect(kind_box_, &QComboBox::currentIndexChanged, this, [this] {
+        key_ = -1;
+        fill_list();
+        show_current();
+    });
+    search_ = new QLineEdit;
+    search_->setPlaceholderText("Name or number…");
+    search_->setClearButtonEnabled(true);
+    connect(search_, &QLineEdit::textChanged, this, [this](const QString& text) {
+        for (int i = 0; i < list_->count(); ++i)
+            list_->item(i)->setHidden(!list_->item(i)->text().contains(text, Qt::CaseInsensitive));
+    });
+    list_ = new QListWidget;
+    list_->setUniformItemSizes(true);
+    connect(list_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* item) {
+        if (filling_ || !item) return;
+        key_ = item->data(Qt::UserRole).toLongLong();
+        show_current();
+    });
+
+    title_ = new QLabel("Choose something on the left");
+    title_->setStyleSheet("font-weight:bold; font-size:14px;");
+    title_->setWordWrap(true);
+    tree_ = new QTreeWidget;
+    tree_->setHeaderLabels({"Column", "Value", "Meaning"});
+    tree_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    tree_->setColumnWidth(1, 320);
+    tree_->setAlternatingRowColors(true);
+    tree_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    tree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
+        if (column == 1 && (item->flags() & Qt::ItemIsEditable)) tree_->editItem(item, 1);
+    });
+    connect(tree_, &QTreeWidget::itemChanged, this, &RecordPanel::item_edited);
+    connect(tree_, &QTreeWidget::customContextMenuRequested, this, &RecordPanel::context_menu);
+
+    duplicate_ = new QPushButton("Duplicate…");
+    add_component_ = new QPushButton("Add component…");
+    delete_ = new QPushButton("Delete");
+    connect(duplicate_, &QPushButton::clicked, this, &RecordPanel::ask_duplicate);
+    connect(add_component_, &QPushButton::clicked, this, &RecordPanel::ask_component);
+    connect(delete_, &QPushButton::clicked, this, &RecordPanel::remove_record);
+
+    auto* left = new QWidget;
+    auto* left_layout = new QVBoxLayout(left);
+    left_layout->setContentsMargins(0, 0, 0, 0);
+    left_layout->addWidget(kind_box_);
+    left_layout->addWidget(search_);
+    left_layout->addWidget(list_);
+    auto* right = new QWidget;
+    auto* right_layout = new QVBoxLayout(right);
+    right_layout->setContentsMargins(0, 0, 0, 0);
+    auto* top = new QHBoxLayout;
+    top->addWidget(title_, 1);
+    top->addWidget(add_component_);
+    top->addWidget(duplicate_);
+    top->addWidget(delete_);
+    right_layout->addLayout(top);
+    right_layout->addWidget(tree_);
+    auto* splitter = new QSplitter(Qt::Horizontal);
+    splitter->addWidget(left);
+    splitter->addWidget(right);
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({330, 1000});
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(splitter);
+
+    // Any tab, or an undo, may have changed what is shown. Later, because the tree may still be
+    // finishing the edit itself.
+    auto* refresh = new QTimer(this);
+    refresh->setSingleShot(true);
+    connect(refresh, &QTimer::timeout, this, [this] {
+        if (list_->property("stale").toBool()) fill_list();
+        show_current();
+    });
+    connect(&editor_, &Editor::changed, this, [this, refresh](const std::vector<Change>& changes) {
+        for (const Change& c : changes)
+            if (c.table == kind().table) list_->setProperty("stale", true);
+        refresh->start();
+    });
+    show_current();
+}
+
+void RecordPanel::reload() {
+    key_ = -1;
+    fill_list();
+    show_current();
+}
+
+void RecordPanel::fill_list() {
+    filling_ = true;
+    list_->setProperty("stale", false);
+    list_->clear();
+    const Kind& k = kind();
+    if (db_.is_open() && db_.has_table(k.table)) {
+        for (const auto& [key, name] : names_.all(k.table, k.key)) {
+            auto* item = new QListWidgetItem(QString("%1  %2").arg(key).arg(name.simplified()), list_);
+            item->setData(Qt::UserRole, key);
+            item->setHidden(!item->text().contains(search_->text(), Qt::CaseInsensitive));
+            if (key == key_) list_->setCurrentItem(item);
+        }
+    }
+    filling_ = false;
+}
+
+void RecordPanel::show_record(const std::string& kind_table, qlonglong key) {
+    for (size_t i = 0; i < kinds().size(); ++i)
+        if (kind_table == kinds()[i].table) kind_box_->setCurrentIndex(static_cast<int>(i));
+    if (kind_table != kind().table) return;
+    search_->clear();
+    key_ = key;
+    for (int i = 0; i < list_->count(); ++i)
+        if (list_->item(i)->data(Qt::UserRole).toLongLong() == key) {
+            list_->setCurrentRow(i);
+            list_->scrollToItem(list_->item(i));
+        }
+    show_current();
+}
+
+int RecordPanel::component_users(int type, qlonglong component_id) const {
+    // Types that share a table share its rows too.
+    const ComponentType* c = component_type(type);
+    std::string types;
+    for (const ComponentType& other : component_types())
+        if (c && *c->table && std::string(other.table) == c->table) types += (types.empty() ? "" : ",") + std::to_string(other.type);
+    if (types.empty()) return 0;
+    return db_.first("SELECT COUNT(DISTINCT id) FROM ComponentsRegistry WHERE component_id=? AND component_type IN (" + types + ");",
+                     {component_id}).toInt();
+}
+
+void RecordPanel::add_section(const QString& title, const std::string& table, const std::string& where,
+                              const RowValues& new_row, int64_t registry_rowid) {
+    if (!db_.has_table(table)) return;
+    const QString table_name = QString::fromStdString(table);
+    auto* section = new QTreeWidgetItem(tree_, {title});
+    section->setData(0, TableRole, table_name);
+    section->setData(0, RegistryRole, static_cast<qlonglong>(registry_rowid));
+    if (!new_row.empty()) {
+        section->setData(0, NewColumnRole, QString::fromStdString(new_row.front().first));
+        section->setData(0, NewKeyRole, new_row.front().second);
+    }
+    QFont bold = section->font(0);
+    bold.setBold(true);
+    section->setFont(0, bold);
+
+    std::vector<std::pair<int64_t, RowValues>> rows;
+    try {
+        const auto columns = db_.column_names(table);
+        db_.query("SELECT rowid, * FROM " + DbManager::quoted(table) + " WHERE " + where + " LIMIT 200;", [&](sqlite3_stmt* s) {
+            RowValues row;
+            for (size_t i = 0; i < columns.size(); ++i) row.emplace_back(columns[i], db_.value(s, static_cast<int>(i) + 1));
+            rows.emplace_back(sqlite3_column_int64(s, 0), std::move(row));
+        });
+    } catch (const DbError&) {  // a version without that column
+        delete section;
+        return;
+    }
+    if (rows.empty()) section->setText(1, "no rows");
+    if (rows.size() == 200) section->setText(1, "the first 200 rows");
+    for (const auto& [rowid, values] : rows) {
+        QTreeWidgetItem* parent = section;
+        if (rows.size() > 1) {
+            parent = new QTreeWidgetItem(section, {QString("Row %1").arg(section->childCount() + 1)});
+            // A short hint of what the row is
+            for (const auto& [column, value] : values) {
+                const QString meaning = names_.meaning(table, column, value);
+                if (!meaning.isEmpty() && !where.starts_with(DbManager::quoted(column))) { parent->setText(2, meaning); break; }
+            }
+        }
+        for (auto* item : {section, parent}) {
+            item->setData(0, TableRole, table_name);
+            item->setData(0, RowRole, rows.size() > 1 && item == section ? QVariant() : QVariant(static_cast<qlonglong>(rowid)));
+        }
+        for (const auto& [column, value] : values) {
+            auto* item = new QTreeWidgetItem(parent, {QString::fromStdString(column), DbManager::display(value),
+                                                      names_.meaning(table, column, value)});
+            item->setData(0, TableRole, table_name);
+            item->setData(0, RowRole, static_cast<qlonglong>(rowid));
+            item->setData(0, ColumnRole, QString::fromStdString(column));
+            if (value.typeId() != QMetaType::QByteArray) item->setFlags(item->flags() | Qt::ItemIsEditable);
+            if (!value.isValid()) {
+                item->setForeground(0, Qt::gray);
+                item->setToolTip(1, "NULL");
+            }
+        }
+    }
+    section->setExpanded(true);
+}
+
+void RecordPanel::show_current() {
+    // Keep what is open and where the view is.
+    QSet<QString> closed;
+    for (int i = 0; i < tree_->topLevelItemCount(); ++i)
+        if (!tree_->topLevelItem(i)->isExpanded()) closed.insert(tree_->topLevelItem(i)->text(0));
+    const int scroll = tree_->verticalScrollBar()->value();
+
+    filling_ = true;
+    tree_->clear();
+    const Kind& k = kind();
+    const bool objects = std::string(k.table) == "Objects";
+    const bool open = db_.is_open() && key_ >= 0;
+    add_component_->setVisible(objects);
+    for (auto* b : {duplicate_, add_component_, delete_}) b->setEnabled(open);
+    if (!open) {
+        title_->setText("Choose something on the left");
+        filling_ = false;
+        return;
+    }
+    title_->setText(QString("%1  %2").arg(key_).arg(names_.name(k.table, key_)));
+    const QVariant key(key_);
+    add_section(k.table, k.table, equals(k.key, key_), {{k.key, key}});
+    if (objects) {
+        struct Entry { int64_t rowid; int type; QVariant id; };
+        std::vector<Entry> entries;
+        db_.query("SELECT rowid, component_type, component_id FROM ComponentsRegistry WHERE id=? ORDER BY component_type;",
+                  [&](sqlite3_stmt* s) { entries.push_back({sqlite3_column_int64(s, 0), sqlite3_column_int(s, 1), db_.value(s, 2)}); }, {key});
+        for (const Entry& e : entries) {
+            const ComponentType* c = component_type(e.type);
+            QString title = QString("%1 (component %2)").arg(c ? QString(c->name) : "Unknown").arg(e.type);
+            if (c && *c->table && e.id.toLongLong() > 0) {
+                const int users = component_users(e.type, e.id.toLongLong());
+                title += QString(": %1 %2").arg(c->table).arg(e.id.toLongLong());
+                if (users > 1) title += QString(", shared by %1 objects").arg(users);
+                add_section(title, c->table, equals(c->key, e.id.toLongLong()), {{c->key, e.id}}, e.rowid);
+            } else {
+                add_section(title, "ComponentsRegistry", "rowid = " + std::to_string(e.rowid), {}, e.rowid);
+            }
+        }
+    }
+    for (const Link& l : k.owned) add_section(l.table, l.table, equals(l.column, key_), {{l.column, key}});
+    if (std::string(k.table) == "ItemSets")
+        add_section("ItemSetSkills", "ItemSetSkills",
+                    "SkillSetID IN (SELECT v FROM (SELECT skillSetWith2 v FROM ItemSets WHERE setID=" + std::to_string(key_) +
+                    " UNION SELECT skillSetWith3 FROM ItemSets WHERE setID=" + std::to_string(key_) +
+                    " UNION SELECT skillSetWith4 FROM ItemSets WHERE setID=" + std::to_string(key_) +
+                    " UNION SELECT skillSetWith5 FROM ItemSets WHERE setID=" + std::to_string(key_) +
+                    " UNION SELECT skillSetWith6 FROM ItemSets WHERE setID=" + std::to_string(key_) + "))", {});
+    for (const Link& l : k.related) add_section(QString("Used in %1").arg(l.table), l.table, equals(l.column, key_), {{l.column, key}});
+    for (int i = 0; i < tree_->topLevelItemCount(); ++i)
+        if (closed.contains(tree_->topLevelItem(i)->text(0))) tree_->topLevelItem(i)->setExpanded(false);
+    tree_->verticalScrollBar()->setValue(scroll);
+    filling_ = false;
+}
+
+void RecordPanel::item_edited(QTreeWidgetItem* item, int column) {
+    if (filling_ || column != 1) return;
+    const std::string table = item->data(0, TableRole).toString().toStdString();
+    const std::string name = item->data(0, ColumnRole).toString().toStdString();
+    const int64_t rowid = item->data(0, RowRole).toLongLong();
+    try {
+        const QVariant now = db_.first("SELECT " + DbManager::quoted(name) + " FROM " + DbManager::quoted(table) + " WHERE rowid=?;",
+                                       {static_cast<qlonglong>(rowid)});
+        if (item->text(1) == DbManager::display(now)) return;  // left as it was
+        for (const ColumnInfo& c : db_.columns(table))
+            if (c.name == name && editor_.set(table, rowid, name, DbManager::from_text(c, item->text(1)))) return;
+    } catch (const DbError& e) {
+        emit editor_.failed(QString::fromUtf8(e.what()));
+    }
+    QTimer::singleShot(0, this, &RecordPanel::show_current);  // show what is stored
+}
+
+void RecordPanel::context_menu(const QPoint& pos) {
+    auto* item = tree_->itemAt(pos);
+    if (!item) return;
+    auto* section = item;
+    while (section->parent()) section = section->parent();
+    const std::string table = item->data(0, TableRole).toString().toStdString();
+    const QVariant row = item->data(0, RowRole);
+    const std::string column = item->data(0, ColumnRole).toString().toStdString();
+    const int64_t rowid = row.toLongLong();
+
+    QMenu menu;
+    if (!column.empty()) {
+        const QVariant value = db_.first("SELECT " + DbManager::quoted(column) + " FROM " + DbManager::quoted(table) + " WHERE rowid=?;", {row});
+        if (const Relation* r = relation_of(table, column)) {
+            const std::string parent = r->parent, parent_column = r->parent_column;
+            menu.addAction(QString("Choose from %1…").arg(r->parent), this, [this, table, rowid, column, parent, parent_column, value] {
+                if (const auto key = pick(this, names_, parent, parent_column, value.toLongLong())) editor_.set(table, rowid, column, *key);
+            });
+            bool record = false;
+            for (const Kind& k : kinds()) record |= parent == k.table;
+            const QVariant at = db_.first("SELECT rowid FROM " + DbManager::quoted(parent) + " WHERE " +
+                                          DbManager::quoted(r->parent_column) + "=? LIMIT 1;", {value});
+            auto* go = menu.addAction(QString("Open %1 %2").arg(r->parent, value.toString()), this, [this, parent, value, record, at] {
+                if (record) show_record(parent, value.toLongLong());
+                else emit go_to_row(parent, at.toLongLong());
+            });
+            go->setEnabled(at.isValid());
+        }
+        menu.addAction("Set to NULL", this, [this, table, rowid, column] { editor_.set(table, rowid, column, {}); })->setEnabled(value.isValid());
+        menu.addSeparator();
+    }
+    if (row.isValid()) {
+        menu.addAction("Show in the table", this, [this, table, rowid] { emit go_to_row(table, rowid); });
+        menu.addAction("Duplicate row", this, [this, table, rowid] {
+            editor_.run("Duplicate in " + QString::fromStdString(table), [&](Batch& b) { b.duplicate(table, rowid); });
+        });
+        menu.addAction("Delete row", this, [this, table, rowid] { editor_.remove(table, {rowid}); });
+    }
+    const QString new_column = section->data(0, NewColumnRole).toString();
+    if (!new_column.isEmpty()) {
+        const std::string section_table = section->data(0, TableRole).toString().toStdString();
+        const QVariant key = section->data(0, NewKeyRole);
+        menu.addAction("Add row", this, [this, section_table, new_column, key] {
+            editor_.insert(section_table, {{new_column.toStdString(), key}});
+        });
+    }
+    if (const int64_t registry = section->data(0, RegistryRole).toLongLong(); registry > 0) {
+        menu.addSeparator();
+        if (section->text(0).contains(", shared by "))
+            menu.addAction("Give this object its own copy", this, [this, registry] { separate_component(registry); });
+        menu.addAction("Remove component", this, [this, registry] { editor_.remove("ComponentsRegistry", {registry}); })
+            ->setToolTip("The component's own row stays");
+    }
+    menu.exec(tree_->viewport()->mapToGlobal(pos));
+}
+
+// Rowids of `table` where column = key.
+static std::vector<int64_t> rowids(DbManager& db, const std::string& table, const std::string& column, const QVariant& key) {
+    std::vector<int64_t> out;
+    if (db.has_table(table))
+        db.query("SELECT rowid FROM " + DbManager::quoted(table) + " WHERE " + DbManager::quoted(column) + "=?;",
+                 [&](sqlite3_stmt* s) { out.push_back(sqlite3_column_int64(s, 0)); }, {key});
+    return out;
+}
+
+static qlonglong next_number(DbManager& db, const std::string& table, const std::string& column) {
+    return db.first("SELECT COALESCE(MAX(" + DbManager::quoted(column) + "),0)+1 FROM " + DbManager::quoted(table) + ";").toLongLong();
+}
+
+// Copies the rows of a component and gives them the next free number, which is returned.
+static qlonglong copy_component(Batch& b, const ComponentType& c, const QVariant& component_id) {
+    const qlonglong id = next_number(b.db, c.table, c.key);
+    for (int64_t r : rowids(b.db, c.table, c.key, component_id)) b.duplicate(c.table, r, {{c.key, id}});
+    return id;
+}
+
+qlonglong RecordPanel::free_key() const {
+    // A few objects have numbers far above all others; go on from where the others end.
+    const std::string key = DbManager::quoted(kind().key);
+    qlonglong end = 0;
+    bool done = false;
+    db_.query("SELECT DISTINCT " + key + " FROM " + DbManager::quoted(kind().table) + " WHERE " + key + " > 0 ORDER BY 1;",
+              [&](sqlite3_stmt* s) {
+                  const qlonglong k = sqlite3_column_int64(s, 0);
+                  done |= end > 0 && k - end > 5000;
+                  if (!done) end = k;
+              });
+    return end + 1;
+}
+
+bool RecordPanel::duplicate(qlonglong new_key, bool own_components) {
+    const Kind& k = kind();
+    const QVariant old(key_), key(new_key);
+    if (!rowids(db_, k.table, k.key, key).empty()) {
+        emit editor_.failed(QString("%1 %2 is already in use.").arg(k.title).arg(new_key));
+        return false;
+    }
+    const bool ok = editor_.run(QString("Duplicate %1 %2").arg(k.table).arg(key_), [&](Batch& b) {
+        for (int64_t r : rowids(db_, k.table, k.key, old)) b.duplicate(k.table, r, {{k.key, key}});
+        for (const Link& l : k.owned)
+            for (int64_t r : rowids(db_, l.table, l.column, old)) {
+                RowValues with{{l.column, key}};
+                if (*l.unique_column) with.emplace_back(l.unique_column, next_number(db_, l.table, l.unique_column));
+                b.duplicate(l.table, r, with);
+            }
+        if (std::string(k.table) != "Objects") return;
+        for (int64_t r : rowids(db_, "ComponentsRegistry", "id", old)) {
+            RowValues with{{"id", key}};
+            const RowValues entry = db_.row("ComponentsRegistry", r);
+            int type = 0;
+            QVariant component;
+            for (const auto& [name, value] : entry) {
+                if (name == "component_type") type = value.toInt();
+                if (name == "component_id") component = value;
+            }
+            const ComponentType* c = component_type(type);
+            if (own_components && c && *c->table && component.toLongLong() > 0 &&
+                !rowids(db_, c->table, c->key, component).empty())
+                with.emplace_back("component_id", copy_component(b, *c, component));
+            b.duplicate("ComponentsRegistry", r, with);
+        }
+    });
+    if (ok) show_record(k.table, new_key);
+    return ok;
+}
+
+bool RecordPanel::add_component(int type) {
+    const ComponentType* c = component_type(type);
+    return editor_.run(QString("Add component %1").arg(type), [&](Batch& b) {
+        qlonglong id = 0;
+        if (c && *c->table) {
+            id = next_number(db_, c->table, c->key);
+            b.insert(c->table, {{c->key, id}});
+        }
+        b.insert("ComponentsRegistry", {{"id", key_}, {"component_type", type}, {"component_id", id}});
+    });
+}
+
+bool RecordPanel::separate_component(int64_t registry_rowid) {
+    return editor_.run("Own copy of a component", [&](Batch& b) {
+        int type = 0;
+        QVariant component;
+        for (const auto& [name, value] : db_.row("ComponentsRegistry", registry_rowid)) {
+            if (name == "component_type") type = value.toInt();
+            if (name == "component_id") component = value;
+        }
+        const ComponentType* c = component_type(type);
+        if (!c || !*c->table) throw DbError("This component has no row of its own.");
+        b.set("ComponentsRegistry", registry_rowid, "component_id", copy_component(b, *c, component));
+    });
+}
+
+void RecordPanel::ask_duplicate() {
+    QDialog dialog(this);
+    dialog.setWindowTitle("Duplicate");
+    auto* number = new QSpinBox;
+    number->setRange(1, std::numeric_limits<int>::max());
+    number->setValue(static_cast<int>(free_key()));
+    auto* own = new QCheckBox("Copy the components too");
+    own->setToolTip("Off: the copy shares them with the original, so an edit changes both.");
+    own->setChecked(true);
+    auto* form = new QFormLayout(&dialog);
+    form->addRow("New number:", number);
+    if (std::string(kind().table) == "Objects") form->addRow(own);
+    auto* note = new QLabel("Names shown in the game come from locale.xml, which is not changed.");
+    note->setWordWrap(true);
+    form->addRow(note);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() == QDialog::Accepted) duplicate(number->value(), own->isChecked());
+}
+
+void RecordPanel::ask_component() {
+    QStringList items;
+    for (const ComponentType& c : component_types())
+        items << QString("%1  %2%3").arg(c.type).arg(c.name, *c.table ? QString("  (%1)").arg(c.table) : QString());
+    bool ok = false;
+    const QString chosen = QInputDialog::getItem(this, "Add component", "Component:", items, 0, false, &ok);
+    if (ok) add_component(chosen.section(' ', 0, 0).toInt());
+}
+
+void RecordPanel::remove_record() {
+    const Kind& k = kind();
+    const QVariant key(key_);
+    if (editor_.run(QString("Delete %1 %2").arg(k.table).arg(key_), [&](Batch& b) {
+            for (const Link& l : k.owned)
+                for (int64_t r : rowids(db_, l.table, l.column, key)) b.remove(l.table, r);
+            if (std::string(k.table) == "Objects")
+                for (int64_t r : rowids(db_, "ComponentsRegistry", "id", key)) b.remove("ComponentsRegistry", r);
+            for (int64_t r : rowids(db_, k.table, k.key, key)) b.remove(k.table, r);
+        })) {
+        emit status_message(QString("Deleted %1 %2. Undo brings it back.").arg(k.table).arg(key_));
+        key_ = -1;
+    }
+}
+
+} // namespace cdclient_manager

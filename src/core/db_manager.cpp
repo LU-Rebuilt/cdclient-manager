@@ -10,7 +10,7 @@ DbManager::~DbManager() {
     close();
 }
 
-void DbManager::open(const std::string& path) {
+void DbManager::open(const std::string& path, bool working) {
     close();
     int rc = sqlite3_open(path.c_str(), &db_);
     if (rc != SQLITE_OK) {
@@ -20,16 +20,14 @@ void DbManager::open(const std::string& path) {
         throw DbError("sqlite3_open: " + msg);
     }
     path_ = path;
-    // Enable FK constraints — SQLite disables them by default.
-    exec("PRAGMA foreign_keys = ON;");
-    // WAL mode for better concurrent read performance.
-    exec("PRAGMA journal_mode = WAL;");
+    if (working) {
+        exec("PRAGMA foreign_keys = ON;");  // SQLite's default is off
+        exec("PRAGMA journal_mode = WAL;");
+    }
 
     // Object names have letters such as Ø in every client.
     is_1252_ = false;
-    bool has_objects = false;
-    query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='Objects';", [&](sqlite3_stmt*) { has_objects = true; });
-    if (!has_objects) return;
+    if (!has_table("Objects")) return;
     bool other = false;
     query("SELECT name FROM Objects;", [&](sqlite3_stmt* s) {
         const auto* bytes = reinterpret_cast<const char*>(sqlite3_column_text(s, 0));
@@ -71,7 +69,7 @@ static constexpr char16_t kHigh1252[32] = {  // 0x80-0x9F; the five unused codes
     0x2039, 0x0152, 0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
     0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178};
 
-static QByteArray to_1252(const QString& text) {
+QByteArray DbManager::to_1252(const QString& text) {
     QByteArray out;
     for (QChar c : text) {
         const char16_t u = c.unicode();
@@ -102,7 +100,7 @@ static sqlite3_stmt* prepare(sqlite3* db, const std::string& sql, const std::vec
     std::vector<QByteArray> texts(values.size());
     for (size_t i = 0; i < values.size(); ++i)
         if (values[i].typeId() == QMetaType::QString)
-            texts[i] = is_1252 ? to_1252(values[i].toString()) : values[i].toString().toUtf8();
+            texts[i] = is_1252 ? DbManager::to_1252(values[i].toString()) : values[i].toString().toUtf8();
 
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK)
@@ -116,6 +114,11 @@ static sqlite3_stmt* prepare(sqlite3* db, const std::string& sql, const std::vec
             case QMetaType::Int:
             case QMetaType::LongLong: sqlite3_bind_int64(stmt, n, v.toLongLong()); break;
             case QMetaType::Double: sqlite3_bind_double(stmt, n, v.toDouble()); break;
+            case QMetaType::QByteArray: {
+                const QByteArray blob = v.toByteArray();
+                sqlite3_bind_blob(stmt, n, blob.constData(), static_cast<int>(blob.size()), SQLITE_TRANSIENT);
+                break;
+            }
             default:
                 sqlite3_bind_text(stmt, n, texts[i].constData(), static_cast<int>(texts[i].size()), SQLITE_TRANSIENT);
         }
@@ -168,6 +171,93 @@ std::vector<std::string> DbManager::column_names(const std::string& table) {
                   reinterpret_cast<const char*>(sqlite3_column_text(s, 1)));
           });
     return cols;
+}
+
+std::vector<ColumnInfo> DbManager::columns(const std::string& table) {
+    std::vector<ColumnInfo> out;
+    query("PRAGMA table_info(" + quoted(table) + ");", [&](sqlite3_stmt* s) {
+        using Kind = ColumnInfo::Kind;
+        const QString type = QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(s, 2))).toUpper();
+        out.push_back({reinterpret_cast<const char*>(sqlite3_column_text(s, 1)),
+                       type.contains("INT") ? Kind::Integer : type.contains("REAL") ? Kind::Real
+                       : type.contains("TEXT") ? Kind::Text : Kind::Other});
+    });
+    return out;
+}
+
+bool DbManager::has_table(const std::string& table) {
+    return first("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?;", {QString::fromStdString(table)}).isValid();
+}
+
+QVariant DbManager::value(sqlite3_stmt* s, int i) const {
+    switch (sqlite3_column_type(s, i)) {
+        case SQLITE_NULL: return {};
+        case SQLITE_INTEGER: return static_cast<qlonglong>(sqlite3_column_int64(s, i));
+        case SQLITE_FLOAT: return sqlite3_column_double(s, i);
+        case SQLITE_BLOB: return QByteArray(static_cast<const char*>(sqlite3_column_blob(s, i)), sqlite3_column_bytes(s, i));
+        default: return text(s, i);
+    }
+}
+
+RowValues DbManager::row(const std::string& table, int64_t rowid) {
+    RowValues out;
+    query("SELECT * FROM " + quoted(table) + " WHERE rowid=?;", [&](sqlite3_stmt* s) {
+        for (int i = 0; i < sqlite3_column_count(s); ++i) out.emplace_back(sqlite3_column_name(s, i), value(s, i));
+    }, {static_cast<qlonglong>(rowid)});
+    return out;
+}
+
+QVariant DbManager::first(const std::string& sql, const std::vector<QVariant>& values) {
+    QVariant out;
+    bool done = false;
+    query(sql, [&](sqlite3_stmt* s) {
+        if (!done) out = value(s, 0);
+        done = true;
+    }, values);
+    return out;
+}
+
+// The fewest digits that give the same number again. FDB numbers are 32-bit floats.
+static QString number_text(double value) {
+    const bool is_float = static_cast<double>(static_cast<float>(value)) == value;
+    for (int digits = 6; digits < 17; ++digits) {
+        const QString text = QString::number(value, 'g', digits);
+        if (is_float ? text.toFloat() == static_cast<float>(value) : text.toDouble() == value) return text;
+    }
+    return QString::number(value, 'g', 17);
+}
+
+QString DbManager::display(const QVariant& v) {
+    if (v.typeId() == QMetaType::Double) return number_text(v.toDouble());
+    if (v.typeId() == QMetaType::QByteArray) return QString("(%1 bytes)").arg(v.toByteArray().size());
+    return v.toString();
+}
+
+QVariant DbManager::from_text(const ColumnInfo& column, const QString& text) {
+    if (column.kind != ColumnInfo::Kind::Integer && column.kind != ColumnInfo::Kind::Real) return text;
+    const QString number = text.trimmed();
+    if (number.isEmpty()) return {};
+    const bool whole = column.kind == ColumnInfo::Kind::Integer;
+    bool ok = false;
+    const QVariant out = whole ? QVariant(number.toLongLong(&ok)) : QVariant(number.toDouble(&ok));
+    if (!ok) throw DbError(QString("%1 is not a %2. %3 was not changed.")
+        .arg(text, whole ? "whole number" : "number", QString::fromStdString(column.name)).toStdString());
+    return out;
+}
+
+void DbManager::copy_to(const std::string& path) {
+    sqlite3* to = nullptr;
+    int rc = sqlite3_open(path.c_str(), &to);
+    if (rc == SQLITE_OK) {
+        if (sqlite3_backup* b = sqlite3_backup_init(to, "main", db_, "main")) {
+            sqlite3_backup_step(b, -1);
+            sqlite3_backup_finish(b);
+        }
+        rc = sqlite3_errcode(to);
+    }
+    const std::string error = sqlite3_errmsg(to);
+    sqlite3_close(to);
+    if (rc != SQLITE_OK) throw DbError("Could not write " + path + ": " + error);
 }
 
 void DbManager::begin()    { exec("BEGIN;"); }

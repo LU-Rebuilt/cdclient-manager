@@ -1,52 +1,54 @@
 #pragma once
-// table_view_panel.h — Panel for browsing and editing a single CDClient table.
-//
-// Provides:
-//   - Table selector (left list)
-//   - Search/filter bar
-//   - Editable QTableView backed by TableModel
-//   - Undo/redo support via QUndoStack (EditCellCommand)
-//   - Status bar showing row count and FK violation count
+// table_view_panel.h — browse and edit any CDClient table: filter, sort, add, duplicate and
+// delete rows, and follow what a cell refers to.
 
-#include "core/db_manager.h"
 #include "core/table_model.h"
 
-#include <QWidget>
-#include <QTableView>
-#include <QListWidget>
-#include <QLineEdit>
 #include <QLabel>
-#include <QSplitter>
-#include <QUndoStack>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QTableView>
+#include <QWidget>
 
 namespace cdclient_manager {
 
 class TableViewPanel : public QWidget {
     Q_OBJECT
 public:
-    explicit TableViewPanel(DbManager& db, QUndoStack* undo_stack,
-                            QWidget* parent = nullptr);
+    TableViewPanel(Editor& editor, Names& names, QWidget* parent = nullptr);
 
-    // Reload the table list from the database.
     void refresh_table_list();
-
-    // Switch to a specific table.
-    void load_table(const std::string& table);
+    // Every row, or those where `where` holds; `why` says which these are.
+    void load_table(const std::string& table, const std::string& where = "", const QString& why = {});
+    void show_row(const std::string& table, int64_t rowid);
     void reload() { model_->reload(); }
+
+    TableModel* model() const { return model_; }
+    QTableView* view() const { return table_view_; }
+
+public slots:
+    void add_row();
+    void duplicate_rows();
+    void delete_rows();
 
 signals:
     void status_message(const QString& msg);
 
-private slots:
-    void on_table_selected(QListWidgetItem* item);
-    void on_filter_changed(const QString& text);
-    void on_cell_edit_error(const QString& msg);
-
 private:
-    DbManager& db_;
-    QUndoStack* undo_stack_;
-    TableModel* model_;
+    void on_filter_changed(const QString& text);
+    void context_menu(const QPoint& pos);
+    void update_count();
+    std::vector<int64_t> selected_rowids() const;
+    void select_rowids(const std::vector<int64_t>& rowids);
 
+    Editor& editor_;
+    Names& names_;
+    DbManager& db_;
+    TableModel* model_;
+    std::string shown_where_;  // besides the filter
+    QString why_;
+
+    QLineEdit* table_filter_;
     QListWidget* table_list_;
     QLineEdit* filter_edit_;
     QTableView* table_view_;

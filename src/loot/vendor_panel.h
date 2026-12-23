@@ -5,7 +5,7 @@
 // Right:  Editable fields for selected vendor + inline item stock
 //         (shows items from VendorComponent.LootMatrixIndex)
 
-#include "core/db_manager.h"
+#include "core/editor.h"
 
 #include <QVariant>
 #include <QWidget>
@@ -17,14 +17,13 @@
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QPushButton>
-#include <QUndoStack>
 
 namespace cdclient_manager {
 
 class VendorPanel : public QWidget {
     Q_OBJECT
 public:
-    explicit VendorPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent = nullptr);
+    explicit VendorPanel(Editor& editor, QWidget* parent = nullptr);
 
     void reload();
 
@@ -43,7 +42,7 @@ private:
     void populate_vendor_stock(int loot_matrix_index);
 
     DbManager& db_;
-    QUndoStack* undo_stack_;
+    Editor& editor_;
     void remember_shown();
     std::array<QVariant, 4> shown_;  // what the four boxes showed when loaded or saved
 

@@ -1,10 +1,13 @@
 #include "main_window.h"
 #include "core/sysdiagrams_decoder.h"
 #include "core/schema_patcher.h"
+#include "core/fdb_files.h"
 
 #include <QMenuBar>
 #include <QStatusBar>
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QUndoView>
 #include <QApplication>
@@ -17,19 +20,25 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     resize(1400, 860);
 
     undo_stack_ = new QUndoStack(this);
+    editor_ = new Editor(db_, undo_stack_, this);
+    connect(editor_, &Editor::failed, this, &MainWindow::show_error);
 
     tabs_          = new QTabWidget;
-    table_panel_   = new TableViewPanel(db_, undo_stack_, this);
+    table_panel_   = new TableViewPanel(*editor_, names_, this);
+    record_panel_  = new RecordPanel(*editor_, names_, this);
+    review_panel_  = new ReviewPanel(*editor_, names_, this);
     patch_panel_   = new PatchLogPanel(db_, this);
     diagram_panel_ = new SchemaDiagramPanel(db_, this);
-    loot_panel_    = new LootManagerPanel(db_, undo_stack_, this);
+    loot_panel_    = new LootManagerPanel(*editor_, names_, this);
     skill_panel_   = new SkillEditorPanel(this);
 
-    tabs_->addTab(table_panel_,   "Browse && Edit");
-    tabs_->addTab(patch_panel_,   "Schema Patches");
-    tabs_->addTab(diagram_panel_, "ER Diagram");
+    tabs_->addTab(record_panel_,  "Objects && Missions");
+    tabs_->addTab(table_panel_,   "Tables");
     tabs_->addTab(loot_panel_,    "Loot && Vendors");
     tabs_->addTab(skill_panel_,   "Skill Editor");
+    tabs_->addTab(review_panel_,  "Changes && Checks");
+    tabs_->addTab(patch_panel_,   "Relations");
+    tabs_->addTab(diagram_panel_, "ER Diagram");
     setCentralWidget(tabs_);
 
     connect(table_panel_,   &TableViewPanel::status_message,   this, &MainWindow::on_status_message);
@@ -39,7 +48,26 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(skill_panel_,   &SkillEditorPanel::status_message, this, &MainWindow::on_status_message);
     connect(patch_panel_,   &PatchLogPanel::patches_applied,   this, &MainWindow::on_patches_applied);
     connect(diagram_panel_, &SchemaDiagramPanel::table_activated, this, &MainWindow::on_diagram_table_activated);
-    connect(tabs_, &QTabWidget::currentChanged, this, [this](int idx) {
+    connect(record_panel_, &RecordPanel::status_message, this, &MainWindow::on_status_message);
+    connect(review_panel_, &ReviewPanel::status_message, this, &MainWindow::on_status_message);
+    connect(record_panel_, &RecordPanel::go_to_row, this, &MainWindow::go_to_row);
+    connect(review_panel_, &ReviewPanel::go_to_row, this, &MainWindow::go_to_row);
+    connect(editor_, &Editor::changed, this, [this](const std::vector<Change>& changes) {
+        for (const Change& c : changes) {
+            const bool behavior = c.table.starts_with("Behavior") || c.table == "SkillBehavior" || c.table == "ObjectSkills";
+            skills_stale_ |= behavior || c.table == "Objects";
+        }
+    });
+    connect(tabs_, &QTabWidget::currentChanged, this, [this, last = static_cast<QWidget*>(nullptr)](int idx) mutable {
+        QWidget* now = tabs_->widget(idx);
+        if (now == skill_panel_ && skills_stale_) {
+            skill_panel_->load_database(db_.path());
+            skills_stale_ = false;
+        }
+        // The skill editor writes to the file itself.
+        if (last == skill_panel_ && now != skill_panel_ && table_panel_->model()->current_table().find("Behavior") != std::string::npos)
+            table_panel_->reload();
+        last = now;
         if (tabs_->widget(idx) == diagram_panel_)
             diagram_panel_->fit_view();
     });
@@ -52,6 +80,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 void MainWindow::setup_menus() {
     auto* file_menu = menuBar()->addMenu("&File");
     file_menu->addAction("&Open…", QKeySequence::Open, this, &MainWindow::on_open_file);
+    file_menu->addAction("&Export as cdclient.fdb…", QKeySequence("Ctrl+E"), this, &MainWindow::export_fdb);
+    file_menu->addAction("Load game &text (locale.xml)…", this, &MainWindow::load_locale);
     file_menu->addSeparator();
     file_menu->addAction("&Quit", QKeySequence::Quit, qApp, &QApplication::quit);
 
@@ -82,18 +112,70 @@ void MainWindow::setup_undo_dock() {
     undo_dock_->hide();
 }
 
-void MainWindow::open_database(const std::string& path) {
+std::string MainWindow::backup_path(const std::string& path) {
+    const QFileInfo f(QString::fromStdString(path));
+    return (f.path() + "/" + f.completeBaseName() + ".before-edits.sqlite").toStdString();
+}
+
+void MainWindow::show_error(const QString& message) {
+    statusBar()->showMessage(message, 10000);
+    QMessageBox::warning(this, "Not done", message);
+}
+
+void MainWindow::open_database(const std::string& chosen) {
+    std::string path = chosen;
+    if (QString::fromStdString(path).endsWith(".fdb", Qt::CaseInsensitive)) {
+        const QFileInfo fdb(QString::fromStdString(path));
+        const QString to = QFileDialog::getSaveFileName(this, "The .fdb is converted to SQLite for editing. Save that as",
+            QSettings().value("last_folder", QDir::homePath()).toString() + "/" + fdb.completeBaseName() + ".sqlite", "SQLite databases (*.sqlite)");
+        if (to.isEmpty()) return;
+        try {
+            // Never on top of the open file
+            if (db_.is_open() && QFileInfo(to) == QFileInfo(QString::fromStdString(db_.path())))
+                throw DbError("That file is open. Choose another name.");
+            QFile::remove(QString::fromStdString(backup_path(to.toStdString())));  // of the replaced file
+            fdb_to_sqlite(path, to.toStdString());
+        } catch (const DbError& e) {
+            show_error(QString::fromUtf8(e.what()));
+            return;
+        }
+        path = to.toStdString();
+    }
+
+    const std::string backup = backup_path(path);
     try {
+        if (!QFileInfo::exists(QString::fromStdString(path))) throw DbError("There is no file " + path);
         db_.open(path);
+        if (!QFileInfo::exists(QString::fromStdString(backup))) {
+            const std::string part = backup + ".part";
+            QFile::remove(QString::fromStdString(part));
+            db_.copy_to(part);
+            if (!QFile::rename(QString::fromStdString(part), QString::fromStdString(backup))) throw DbError("Could not write the backup " + backup);
+        }
     } catch (const DbError& e) {
-        QMessageBox::critical(this, "Open Failed", QString::fromStdString(e.what()));
+        db_.close();
+        QMessageBox::critical(this, "Open Failed", QString::fromUtf8(e.what()));
         return;
     }
 
     undo_stack_->clear();
+    skills_stale_ = false;
+    // The client keeps its text in locale/, beside res/.
+    const QString folder = QFileInfo(QString::fromStdString(path)).path();
+    for (const QString& locale : {folder + "/locale.xml", folder + "/../locale/locale.xml", QSettings().value("locale").toString()}) {
+        if (locale.isEmpty() || !QFileInfo::exists(locale)) continue;
+        try {
+            names_.load_locale(locale);
+            break;
+        } catch (const DbError& e) {
+            statusBar()->showMessage(QString::fromUtf8(e.what()), 8000);
+        }
+    }
     table_panel_->refresh_table_list();
     patch_panel_->refresh();
     auto_register_fk_patches();
+    record_panel_->reload();
+    review_panel_->set_backup(backup);
     diagram_panel_->reload();
     loot_panel_->reload();
     skill_panel_->load_database(path);
@@ -101,7 +183,43 @@ void MainWindow::open_database(const std::string& path) {
     refresh_title();
     QSettings settings;
     settings.setValue("last_cdclient", QString::fromStdString(path));
-    statusBar()->showMessage(QString("Opened: %1").arg(QString::fromStdString(path)));
+    settings.setValue("last_folder", folder);
+    statusBar()->showMessage(QString("Opened %1. Edits are saved at once; the original is in %2")
+                                 .arg(QString::fromStdString(path), QFileInfo(QString::fromStdString(backup)).fileName()), 15000);
+}
+
+void MainWindow::export_fdb() {
+    if (!db_.is_open()) return;
+    const QString path = QFileDialog::getSaveFileName(this, "Export as .fdb",
+        QSettings().value("last_folder", QDir::homePath()).toString() + "/cdclient.fdb", "LEGO Universe database (*.fdb)");
+    if (path.isEmpty()) return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QString error;
+    try {
+        write_fdb(db_, path.toStdString());
+    } catch (const DbError& e) {
+        error = QString::fromUtf8(e.what());
+    }
+    QApplication::restoreOverrideCursor();
+    if (error.isEmpty()) statusBar()->showMessage("Exported " + path, 10000);
+    else show_error(error);
+}
+
+void MainWindow::load_locale() {
+    const QString path = QFileDialog::getOpenFileName(this, "Load game text", QSettings().value("locale").toString(), "locale.xml (*.xml)");
+    if (path.isEmpty()) return;
+    try {
+        names_.load_locale(path);
+        QSettings().setValue("locale", path);
+        record_panel_->reload();
+    } catch (const DbError& e) {
+        show_error(QString::fromUtf8(e.what()));
+    }
+}
+
+void MainWindow::go_to_row(const std::string& table, int64_t rowid) {
+    tabs_->setCurrentWidget(table_panel_);
+    table_panel_->show_row(table, rowid);
 }
 
 void MainWindow::auto_register_fk_patches() {
@@ -117,9 +235,9 @@ void MainWindow::auto_register_fk_patches() {
 
 void MainWindow::on_open_file() {
     QString path = QFileDialog::getOpenFileName(
-        this, "Open CDClient SQLite",
+        this, "Open a CDClient database",
         QSettings().value("last_cdclient").toString(),
-        "SQLite databases (*.sqlite *.db);;All files (*)");
+        "CDClient databases (*.sqlite *.db *.fdb);;All files (*)");
     if (!path.isEmpty()) open_database(path.toStdString());
 }
 
@@ -128,6 +246,7 @@ void MainWindow::on_status_message(const QString& msg) {
 }
 
 void MainWindow::on_patches_applied() {
+    undo_stack_->clear();  // the tables were made again
     table_panel_->reload();
     table_panel_->refresh_table_list();
     diagram_panel_->reload();

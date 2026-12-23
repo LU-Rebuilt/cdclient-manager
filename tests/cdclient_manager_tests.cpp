@@ -3,7 +3,12 @@
 #include "db_manager.h"
 #include "schema_patcher.h"
 #include "sysdiagrams_decoder.h"
+#include "compare.h"
+#include "fdb_files.h"
 #include "table_model.h"
+#include "panels/record_panel.h"
+#include "panels/review_panel.h"
+#include "panels/table_view_panel.h"
 
 #include "loot/loot_panel.h"
 #include "loot/object_loot_panel.h"
@@ -16,6 +21,7 @@
 #include <QTreeWidget>
 #include <QTemporaryDir>
 #include <QFile>
+#include <algorithm>
 #include <cstdio>
 
 using namespace cdclient_manager;
@@ -38,9 +44,12 @@ static void test_table_edits() {
     db.exec("CREATE TABLE \"T\" ([id] INT32, [life] INT32, [scale] REAL, [name] TEXT4);"
             "INSERT INTO T VALUES (1, NULL, 0.30000001192092896, 'it''s'), (1, NULL, 0.30000001192092896, 'it''s');");
     QUndoStack undo;
-    TableModel model(db, &undo);
+    Editor editor(db, &undo);
+    Names names(db);
+    TableModel model(editor, names);
     QString error;
     QObject::connect(&model, &TableModel::edit_error, [&](const QString& m) { error = m; });
+    QObject::connect(&editor, &Editor::failed, [&](const QString& m) { error = m; });
     model.load("T");
     CHECK(model.rowCount() == 2);
     CHECK(model.data(model.index(0, 1)).toString() == "NULL");
@@ -88,6 +97,66 @@ static void test_table_edits() {
     CHECK(error.contains("no longer"));
 }
 
+static void test_rows() {
+    DbManager db;
+    db.open(":memory:");
+    db.exec("CREATE TABLE T (id INT32, x TEXT4, b BLOB_NONE); INSERT INTO T VALUES (3,'c',NULL),(1,'a',x'0001'),(NULL,'b',NULL),(1,'a',x'0001');");
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    TableViewPanel panel(editor, names);
+    panel.load_table("T");
+    auto all = [&] { return one(db, "SELECT group_concat(rowid||':'||coalesce(id,'-')||coalesce(x,'-')||hex(b)) FROM (SELECT rowid,* FROM T ORDER BY rowid)"); };
+    const QVariant before = all();
+    TableModel* m = panel.model();
+    m->sort(0, Qt::AscendingOrder);
+    CHECK(m->rowid(0) == 3);  // NULL first
+    CHECK(m->rowid(3) == 1);
+
+    panel.view()->selectRow(m->row_of(2));
+    panel.duplicate_rows();
+    CHECK(m->rowCount() == 5);
+    CHECK(one(db, "SELECT count(*) FROM T WHERE id=1 AND x='a' AND b=x'0001'") == "3");
+    panel.view()->selectRow(m->row_of(2));
+    panel.delete_rows();
+    panel.add_row();
+    CHECK(m->rowCount() == 5);
+    CHECK(!editor.run("half", [](Batch& b) { b.set("T", 1, "x", "gone"); b.set("T", 99, "x", "no such row"); }));
+    CHECK(one(db, "SELECT x FROM T WHERE rowid=1") == "c");
+    while (undo.canUndo()) undo.undo();
+    CHECK(all() == before);
+    CHECK(m->rowCount() == 4);
+    while (undo.canRedo()) undo.redo();
+    CHECK(m->rowCount() == 5);
+    while (undo.canUndo()) undo.undo();
+    CHECK(all() == before);
+}
+
+static void test_compare() {
+    QTemporaryDir dir;
+    const std::string before = dir.filePath("before.sqlite").toStdString(), after = dir.filePath("after.sqlite").toStdString();
+    DbManager db;
+    db.open(after);
+    db.exec("CREATE TABLE K (id INT32, x TEXT4, r REAL); INSERT INTO K VALUES (1,'it''s',0.5),(2,'b',NULL),(3,'c',1);"
+            "CREATE TABLE M (id INT32, v INT32); INSERT INTO M VALUES (1,1),(1,1),(1,2),(2,NULL);");
+    db.copy_to(before);
+    CHECK(compare(db, before).empty());
+    db.exec("UPDATE K SET x='new; it''s', r=0.1 WHERE id=1; DELETE FROM K WHERE id=2; INSERT INTO K VALUES (4,NULL,2);"
+            "DELETE FROM M WHERE rowid=1; UPDATE M SET v=7 WHERE id=2;");
+    const auto diffs = compare(db, before);
+    CHECK(diffs.size() == 2);
+    CHECK(diffs[0].table == "K" && diffs[0].key == "id");
+    CHECK(diffs[0].edited.size() == 1 && diffs[0].edited[0].cells.size() == 2);
+    CHECK(diffs[0].added.size() == 1 && diffs[0].removed.size() == 1);
+    CHECK(diffs[1].key.empty() && diffs[1].added.size() == 1 && diffs[1].removed.size() == 2);
+    {
+        DbManager old;
+        old.open(before);
+        old.exec(diff_sql(diffs));
+    }
+    CHECK(compare(db, before).empty());
+}
+
 static void test_encodings() {
     QTemporaryDir dir;
     for (const char* bytes : {"c398", "d8"}) {  // Ø in UTF-8 and in Windows-1252
@@ -100,7 +169,9 @@ static void test_encodings() {
         DbManager db;
         db.open(path);
         QUndoStack undo;
-        TableModel model(db, &undo);
+        Editor editor(db, &undo);
+        Names names(db);
+        TableModel model(editor, names);
         model.load("Objects");
         const QString shown = model.data(model.index(0, 1)).toString();
         CHECK(shown == QString::fromUtf8("A\xC3\x98"));
@@ -204,8 +275,10 @@ static void test_loot(const QString& path) {
     DbManager db;
     db.open(copy.toStdString());
     QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
 
-    LootPanel loot(db, &undo);
+    LootPanel loot(editor, names);
     loot.reload();
     auto* matrices = loot.findChild<QTreeWidget*>();
     const auto tables = loot.findChildren<QTableWidget*>();
@@ -231,9 +304,21 @@ static void test_loot(const QString& path) {
     CHECK(one(db, "SELECT percent" + where) == "0.25");
     rows->item(0, 3)->setText("x");
     QApplication::processEvents();
-    CHECK(rows->item(0, 3)->text() == one(db, "SELECT minToDrop" + where).toString());
+    auto edited = [&] {  // the rows are in the order of their LootTableIndex, so it has moved
+        for (int r = 0; r < rows->rowCount(); ++r)
+            if (rows->item(r, 0)->data(Qt::UserRole).toString() == rowid) return r;
+        return -1;
+    };
+    CHECK(edited() >= 0);
+    CHECK(rows->item(edited(), 3)->text() == one(db, "SELECT minToDrop" + where).toString());
+    CHECK(rows->currentRow() == edited());
 
-    ObjectLootPanel objects(db, &undo);
+    while (undo.canUndo()) undo.undo();
+    QApplication::processEvents();
+    CHECK(rows->item(edited(), 0)->text() != "12345");
+    CHECK(rows->item(edited(), 0)->text() == one(db, "SELECT LootTableIndex" + where).toString());
+
+    ObjectLootPanel objects(editor);
     objects.reload();
     auto* list = objects.findChild<QTreeWidget*>();
     auto spins = objects.findChildren<QSpinBox*>();
@@ -259,7 +344,7 @@ static void test_loot(const QString& path) {
     CHECK(one(db, "SELECT LootMatrixIndex FROM DestructibleComponent WHERE id=" + id) == "29");
     CHECK(!one(db, "SELECT CurrencyIndex FROM DestructibleComponent WHERE id=" + id).isValid());
 
-    VendorPanel vendors(db, &undo);
+    VendorPanel vendors(editor);
     vendors.reload();
     auto* vlist = vendors.findChild<QTreeWidget*>();
     vlist->setCurrentItem(vlist->topLevelItem(0));
@@ -271,14 +356,116 @@ static void test_loot(const QString& path) {
     CHECK(one(db, all + vendor) == before);
 }
 
+// Objects and missions, .fdb export and the checks, on a copy of a real database.
+static void test_records(const QString& path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("copy.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    for (const char* own : {"_schema_patches", "_patch_log"}) db.exec(std::string("DROP TABLE IF EXISTS ") + own + ";");
+    const std::string original = dir.filePath("original.sqlite").toStdString();
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+
+    RecordPanel panel(editor, names);
+    auto* tree = panel.findChild<QTreeWidget*>();
+    panel.show_record("Objects", 1727);
+    CHECK(panel.current() == 1727);
+    CHECK(tree->topLevelItemCount() > 3);
+    const int components = one(db, "SELECT count(*) FROM ComponentsRegistry WHERE id=1727").toInt();
+    const qlonglong copy_id = panel.free_key();
+    CHECK(copy_id < 100000);
+    CHECK(panel.duplicate(copy_id, true));
+    QApplication::processEvents();
+    CHECK(panel.current() == copy_id);
+    const std::string id = std::to_string(copy_id);
+    CHECK(one(db, "SELECT count(*) FROM ComponentsRegistry WHERE id=" + id).toInt() == components);
+    CHECK(one(db, "SELECT count(*) FROM ComponentsRegistry a JOIN ComponentsRegistry b ON a.component_type=b.component_type AND "
+                  "a.component_id=b.component_id AND a.component_id>0 WHERE a.id=1727 AND b.component_type IN (2,3,7) AND b.id=" + id) == "0");
+    CHECK(one(db, "SELECT count(*) FROM ObjectSkills WHERE objectTemplate=" + id) == one(db, "SELECT count(*) FROM ObjectSkills WHERE objectTemplate=1727"));
+    CHECK(!panel.duplicate(1727, false));  // in use
+    CHECK(panel.add_component(53));
+    CHECK(one(db, "SELECT count(*) FROM PackageComponent p JOIN ComponentsRegistry r ON r.component_id=p.id AND component_type=53 WHERE r.id=" + id) == "1");
+    CHECK(!compare(db, original).empty());
+    while (undo.canUndo()) undo.undo();
+    CHECK(compare(db, original).empty());
+
+    const QString mission = one(db, "SELECT id FROM MissionTasks GROUP BY id HAVING count(*)>1 LIMIT 1").toString();
+    panel.show_record("Missions", mission.toLongLong());
+    const qlonglong new_mission = panel.free_key();
+    CHECK(panel.duplicate(new_mission, false));
+    CHECK(one(db, "SELECT count(*) FROM MissionTasks WHERE id=" + std::to_string(new_mission)).toInt() > 1);
+    CHECK(one(db, "SELECT count(*)-count(DISTINCT uid) FROM MissionTasks") == one(db, "SELECT 0"));
+
+    // The changes as SQL give the same database.
+    {
+        DbManager other;
+        other.open(original);
+        other.exec(diff_sql(compare(db, original)));
+    }
+    CHECK(compare(db, original).empty());
+    while (undo.canUndo()) undo.undo();
+
+    // To .fdb and back: the same rows.
+    const std::string fdb = dir.filePath("out.fdb").toStdString(), back = dir.filePath("back.sqlite").toStdString();
+    try {
+        write_fdb(db, fdb);
+        fdb_to_sqlite(fdb, back);
+        DbManager again;
+        again.open(back);
+        CHECK(one(again, "SELECT count(*) FROM sqlite_master WHERE name LIKE '\\_%' ESCAPE '\\'") == "0");
+        for (const auto& t : db.table_names()) {
+            if (t.starts_with("sqlite_") || t.starts_with("_")) continue;
+            std::vector<std::string> a, b;
+            auto read = [&](DbManager& d, std::vector<std::string>& out) {
+                d.query("SELECT * FROM " + DbManager::quoted(t), [&](sqlite3_stmt* s) {
+                    std::string row;
+                    for (int i = 0; i < sqlite3_column_count(s); ++i) {
+                        const QVariant v = d.value(s, i);
+                        row += "|" + (v.isValid() ? DbManager::display(v) : "NULL").toStdString();
+                    }
+                    out.push_back(row);
+                });
+                std::sort(out.begin(), out.end());
+            };
+            read(db, a);
+            read(again, b);
+            if (a != b) {
+                std::printf("%s differs after the .fdb round trip\n", t.c_str());
+                ++failures;
+            }
+        }
+    } catch (const DbError& e) {
+        std::printf("fdb: %s\n", e.what());
+        ++failures;
+    }
+
+    ReviewPanel review(editor, names);
+    review.check_references();
+    int problems = 0;
+    for (int i = 0; i < review.tree()->topLevelItemCount(); ++i) {
+        auto* top = review.tree()->topLevelItem(i);
+        problems += top->childCount();
+        std::printf("  %s\n", qPrintable(top->text(0)));
+    }
+    std::printf("%d broken references\n", problems);
+}
+
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     test_table_edits();
+    test_rows();
+    test_compare();
     test_encodings();
     test_relations();
     if (argc > 1) {
         test_real(argv[1]);
         test_loot(argv[1]);
+        test_records(argv[1]);
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

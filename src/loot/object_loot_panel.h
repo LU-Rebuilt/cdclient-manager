@@ -7,7 +7,7 @@
 //
 // Filter by type: Enemies, NPCs, Smashables, Packages.
 
-#include "core/db_manager.h"
+#include "core/editor.h"
 
 #include <QWidget>
 #include <QTreeWidget>
@@ -16,14 +16,13 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QSpinBox>
-#include <QUndoStack>
 
 namespace cdclient_manager {
 
 class ObjectLootPanel : public QWidget {
     Q_OBJECT
 public:
-    explicit ObjectLootPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent = nullptr);
+    explicit ObjectLootPanel(Editor& editor, QWidget* parent = nullptr);
 
     void reload();
 
@@ -42,7 +41,7 @@ private:
     void populate_drop_table(int loot_matrix_index, int currency_index);
 
     DbManager& db_;
-    QUndoStack* undo_stack_;
+    Editor& editor_;
 
     QLineEdit*   search_edit_;
     QComboBox*   type_combo_;   // All / Enemies / NPCs / Smashables / Packages

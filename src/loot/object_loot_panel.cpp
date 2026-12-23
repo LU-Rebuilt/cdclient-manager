@@ -12,8 +12,8 @@
 
 namespace cdclient_manager {
 
-ObjectLootPanel::ObjectLootPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
-    : QWidget(parent), db_(db), undo_stack_(undo_stack) {
+ObjectLootPanel::ObjectLootPanel(Editor& editor, QWidget* parent)
+    : QWidget(parent), db_(editor.db()), editor_(editor) {
 
     // ---- Left --------------------------------------------------------------
     search_edit_ = new QLineEdit;
@@ -29,6 +29,8 @@ ObjectLootPanel::ObjectLootPanel(DbManager& db, QUndoStack* undo_stack, QWidget*
     object_list_->setHeaderLabels({"Name", "LOT", "Type", "LMI", "Life", "Faction"});
     object_list_->setRootIsDecorated(false);
     object_list_->setSortingEnabled(true);
+    object_list_->sortByColumn(0, Qt::AscendingOrder);
+    object_list_->header()->setStretchLastSection(false);
     object_list_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int i = 1; i < 6; ++i)
         object_list_->header()->setSectionResizeMode(i, QHeaderView::ResizeToContents);
@@ -112,6 +114,10 @@ ObjectLootPanel::ObjectLootPanel(DbManager& db, QUndoStack* undo_stack, QWidget*
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0,0,0,0);
     layout->addWidget(main_splitter);
+    connect(&editor_, &Editor::changed, this, [this](const std::vector<Change>& changes) {
+        for (const Change& c : changes)
+            if (c.table == "DestructibleComponent" || c.table == "PackageComponent") return on_object_selected();
+    });
 }
 
 void ObjectLootPanel::reload() {
@@ -187,10 +193,10 @@ void ObjectLootPanel::populate_object_list() {
 
         auto* item = new QTreeWidgetItem(object_list_);
         item->setText(0, nm_v);
-        item->setText(1, QString::number(lot));
+        item->setData(1, Qt::DisplayRole, lot);  // a number, so that it sorts as one
         item->setText(2, typ_v);
         item->setText(3, lmi > 0 ? QString::number(lmi) : "—");
-        item->setText(4, life > 0 ? QString::number(life) : "");
+        if (life > 0) item->setData(4, Qt::DisplayRole, life);
         item->setText(5, fac != 0 ? QString::number(fac) : "");
         item->setData(0, Qt::UserRole, comp);   // component_id
         item->setData(0, Qt::UserRole+1,        // source table
@@ -295,19 +301,19 @@ void ObjectLootPanel::on_assign_lmi() {
 
     // Only what was changed. "none" is NULL, as in the game's data.
     const std::string table = current_source_table_ == "Destructible" ? "DestructibleComponent" : "PackageComponent";
-    auto save = [&](const char* column, int value, int& loaded) {
-        if (value == loaded) return;
-        db_.run("UPDATE " + table + " SET " + column + "=? WHERE id=?;",
-                {value > 0 ? QVariant(value) : QVariant(), current_component_id_});
-        loaded = value;
-    };
-    try {
-        save("LootMatrixIndex", new_lmi, loaded_lmi_);
-        if (table == "DestructibleComponent") save("CurrencyIndex", new_ci, loaded_currency_);
-    } catch (const DbError& e) {
-        QMessageBox::warning(this, "Not Saved", QString::fromUtf8(e.what()));
-        return;
-    }
+    const auto number = [](int v) { return v > 0 ? QVariant(v) : QVariant(); };
+    const bool saved = editor_.run("Edit " + QString::fromStdString(table), [&](Batch& b) {
+        std::vector<int64_t> rows;
+        db_.query("SELECT rowid FROM " + table + " WHERE id=?;",
+                  [&](sqlite3_stmt* st) { rows.push_back(sqlite3_column_int64(st, 0)); }, {current_component_id_});
+        for (int64_t row : rows) {
+            if (new_lmi != loaded_lmi_) b.set(table, row, "LootMatrixIndex", number(new_lmi));
+            if (table == "DestructibleComponent" && new_ci != loaded_currency_) b.set(table, row, "CurrencyIndex", number(new_ci));
+        }
+    });
+    if (!saved) return;
+    loaded_lmi_ = new_lmi;
+    loaded_currency_ = new_ci;
 
     // Update list item
     auto items = object_list_->selectedItems();

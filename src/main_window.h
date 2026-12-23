@@ -1,7 +1,10 @@
 #pragma once
 // main_window.h — Main application window for CDClient Manager.
 
-#include "core/db_manager.h"
+#include "core/editor.h"
+#include "core/relations.h"
+#include "panels/record_panel.h"
+#include "panels/review_panel.h"
 #include "panels/table_view_panel.h"
 #include "panels/patch_log_panel.h"
 #include "panels/schema_diagram_panel.h"
@@ -23,10 +26,17 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr);
 
+    // A .sqlite is edited in place, after a backup beside it. A .fdb is first converted to a
+    // .sqlite the user names.
     void open_database(const std::string& path);
+    static std::string backup_path(const std::string& path);
 
 private slots:
     void on_open_file();
+    void export_fdb();
+    void load_locale();
+    void go_to_row(const std::string& table, int64_t rowid);
+    void show_error(const QString& message);
     void on_status_message(const QString& msg);
     void on_patches_applied();
     void on_diagram_table_activated(const QString& table_name);
@@ -39,9 +49,14 @@ private:
 
     DbManager    db_;
     QUndoStack*  undo_stack_;
+    Editor*      editor_;
+    Names        names_{db_};
+    bool         skills_stale_ = false;  // the skill editor keeps its own copy of the data
 
     QTabWidget*          tabs_;
     TableViewPanel*      table_panel_;
+    RecordPanel*         record_panel_;
+    ReviewPanel*         review_panel_;
     PatchLogPanel*       patch_panel_;
     SchemaDiagramPanel*  diagram_panel_;
     LootManagerPanel*    loot_panel_;

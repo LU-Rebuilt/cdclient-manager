@@ -1,4 +1,5 @@
 #include "loot_panel.h"
+#include "panels/picker.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -7,6 +8,7 @@
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QCheckBox>
+#include <QSignalBlocker>
 #include <QTimer>
 #include <sqlite3.h>
 #include <sstream>
@@ -36,8 +38,8 @@ static QVariant rowid_of(QTableWidget* t, int row) {
 
 // ---- constructor -----------------------------------------------------------
 
-LootPanel::LootPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
-    : QWidget(parent), db_(db), undo_stack_(undo_stack) {
+LootPanel::LootPanel(Editor& editor, Names& names, QWidget* parent)
+    : QWidget(parent), db_(editor.db()), editor_(editor), names_(names) {
 
     // ---- Left: matrix list -------------------------------------------------
     filter_edit_ = new QLineEdit;
@@ -49,6 +51,8 @@ LootPanel::LootPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
     matrix_list_->setRootIsDecorated(false);
     matrix_list_->setSelectionMode(QAbstractItemView::SingleSelection);
     matrix_list_->setSortingEnabled(true);
+    matrix_list_->sortByColumn(0, Qt::AscendingOrder);
+    matrix_list_->header()->setStretchLastSection(false);
     matrix_list_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     matrix_list_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     matrix_list_->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -157,11 +161,34 @@ LootPanel::LootPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
     main_splitter->addWidget(left_widget);
     main_splitter->addWidget(center_widget);
     main_splitter->addWidget(right_splitter);
-    main_splitter->setSizes({220, 380, 340});
+    main_splitter->setSizes({330, 330, 340});
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0,0,0,0);
     layout->addWidget(main_splitter);
+
+    // An undo, or an edit in another tab. Later, because a table may still be finishing its edit.
+    auto* refresh = new QTimer(this);
+    refresh->setSingleShot(true);
+    connect(refresh, &QTimer::timeout, this, [this] {
+        const int matrix = current_matrix_index_, loot = current_loot_table_index_, rarity = current_rarity_table_index_;
+        loading_ = true;
+        populate_matrix_list();
+        for (int i = 0; i < matrix_list_->topLevelItemCount(); ++i)
+            if (matrix_list_->topLevelItem(i)->data(0, Qt::UserRole).toInt() == matrix)
+                matrix_list_->setCurrentItem(matrix_list_->topLevelItem(i));
+        if (matrix >= 0) populate_matrix_rows(matrix);
+        if (loot >= 0) populate_loot_table(loot);
+        if (rarity >= 0) populate_rarity_table(rarity);
+        current_matrix_index_ = matrix;
+        current_loot_table_index_ = loot;
+        current_rarity_table_index_ = rarity;
+        loading_ = false;
+    });
+    connect(&editor_, &Editor::changed, this, [refresh](const std::vector<Change>& changes) {
+        for (const Change& c : changes)
+            if (c.table.starts_with("Loot") || c.table == "RarityTable") return refresh->start();
+    });
 }
 
 // ---- helpers ---------------------------------------------------------------
@@ -175,16 +202,6 @@ QString LootPanel::object_name(int lot) {
             result = v;
         }, {lot});
     return result.isEmpty() ? QString("LOT %1").arg(lot) : result;
-}
-
-bool LootPanel::change(const std::string& sql, const std::vector<QVariant>& values) {
-    try {
-        if (db_.run(sql, values) > 0) return true;
-        QMessageBox::warning(this, "Not Saved", "The row is no longer in the database.");
-    } catch (const DbError& e) {
-        QMessageBox::warning(this, "Not Saved", QString::fromUtf8(e.what()));
-    }
-    return false;
 }
 
 // ---- reload ----------------------------------------------------------------
@@ -252,7 +269,7 @@ void LootPanel::populate_matrix_list() {
 
     for (const auto& e : entries) {
         auto* item = new QTreeWidgetItem(matrix_list_);
-        item->setText(0, QString::number(e.index));
+        item->setData(0, Qt::DisplayRole, e.index);  // a number, so that it sorts as one
         item->setText(1, e.used_by);
         item->setText(2, e.npc_editor ? "✓" : "");
         item->setData(0, Qt::UserRole, e.index);
@@ -263,6 +280,8 @@ void LootPanel::populate_matrix_list() {
 
 void LootPanel::populate_matrix_rows(int lmi) {
     loading_ = true;
+    const QVariant current = rowid_of(matrix_table_, matrix_table_->currentRow());
+    const int column = matrix_table_->currentColumn();
     matrix_table_->setRowCount(0);
     matrix_label_->setText(QString("LootMatrix  %1").arg(lmi));
 
@@ -284,6 +303,12 @@ void LootPanel::populate_matrix_rows(int lmi) {
         set_rowid(matrix_table_, row, sqlite3_column_int64(stmt, 6));
     }
     sqlite3_finalize(stmt);
+    // The same row, which may have moved
+    for (int row = 0; current.isValid() && row < matrix_table_->rowCount(); ++row) {
+        if (rowid_of(matrix_table_, row) != current) continue;
+        const QSignalBlocker block(matrix_table_);
+        matrix_table_->setCurrentCell(row, column);
+    }
     loading_ = false;
 }
 
@@ -340,6 +365,7 @@ void LootPanel::populate_rarity_table(int rti) {
 // ---- slots -----------------------------------------------------------------
 
 void LootPanel::on_matrix_selected() {
+    if (loading_) return;
     auto items = matrix_list_->selectedItems();
     if (items.isEmpty()) return;
     int lmi = items.first()->data(0, Qt::UserRole).toInt();
@@ -354,6 +380,7 @@ void LootPanel::on_matrix_selected() {
 }
 
 void LootPanel::on_matrix_row_selected() {
+    if (loading_) return;
     auto rows = matrix_table_->selectedItems();
     if (rows.isEmpty()) return;
     int row = matrix_table_->currentRow();
@@ -386,8 +413,7 @@ void LootPanel::on_matrix_cell_changed(int row, int col) {
                                   "minToDrop","maxToDrop","flagID"};
     const QVariant value = typed_number(matrix_table_->item(row, col), col == 2);
     const bool saved = value.isValid() &&
-        change(std::string("UPDATE LootMatrix SET ") + cols[col] + " = ? WHERE rowid = ?;",
-               {value, rowid_of(matrix_table_, row)});
+        editor_.set("LootMatrix", rowid_of(matrix_table_, row).toLongLong(), cols[col], value);
     if (!saved) {
         // Show what is stored. Later, because the table is still finishing the edit.
         QTimer::singleShot(0, this, [this] { populate_matrix_rows(current_matrix_index_); });
@@ -405,8 +431,7 @@ void LootPanel::on_loot_cell_changed(int row, int col) {
     static const char* cols[] = {"itemid","","sortPriority","MissionDrop"};
     const QVariant value = typed_number(loot_table_->item(row, col), false);
     const bool saved = value.isValid() &&
-        change(std::string("UPDATE LootTable SET ") + cols[col] + " = ? WHERE rowid = ?;",
-               {value, rowid_of(loot_table_, row)});
+        editor_.set("LootTable", rowid_of(loot_table_, row).toLongLong(), cols[col], value);
     if (!saved) {
         QTimer::singleShot(0, this, [this] { populate_loot_table(current_loot_table_index_); });
         return;
@@ -424,8 +449,7 @@ void LootPanel::on_loot_cell_changed(int row, int col) {
 void LootPanel::on_rarity_cell_changed(int row, int col) {
     if (loading_ || current_rarity_table_index_ < 0 || col != 1) return;
     const QVariant value = typed_number(rarity_table_->item(row, col), true);
-    if (value.isValid() && change("UPDATE RarityTable SET randmax = ? WHERE rowid = ?;",
-                                  {value, rowid_of(rarity_table_, row)})) {
+    if (value.isValid() && editor_.set("RarityTable", rowid_of(rarity_table_, row).toLongLong(), "randmax", value)) {
         emit status_message(QString("RarityTable %1: randmax = %2").arg(current_rarity_table_index_).arg(value.toString()));
         return;
     }
@@ -448,7 +472,7 @@ void LootPanel::on_add_matrix() {
         QMessageBox::warning(this, "Not Saved", QString("LootMatrixIndex %1 already exists.").arg(idx));
         return;
     }
-    if (!change("INSERT INTO LootMatrixIndex (LootMatrixIndex, inNpcEditor) VALUES (?,0);", {idx})) return;
+    if (!editor_.insert("LootMatrixIndex", {{"LootMatrixIndex", idx}, {"inNpcEditor", 0}})) return;
     populate_matrix_list();
     emit status_message(QString("Created LootMatrixIndex %1").arg(idx));
 }
@@ -459,16 +483,15 @@ void LootPanel::on_remove_matrix() {
         QString("Delete LootMatrixIndex %1 and all its rows?")
             .arg(current_matrix_index_));
     if (ans != QMessageBox::Yes) return;
-    try {
-        db_.begin();
-        db_.run("DELETE FROM LootMatrix WHERE LootMatrixIndex=?;", {current_matrix_index_});
-        db_.run("DELETE FROM LootMatrixIndex WHERE LootMatrixIndex=?;", {current_matrix_index_});
-        db_.commit();
-    } catch (const DbError& e) {
-        if (!sqlite3_get_autocommit(db_.handle())) db_.rollback();
-        QMessageBox::warning(this, "Not Saved", QString::fromUtf8(e.what()));
-        return;
-    }
+    const bool deleted = editor_.run(QString("Delete LootMatrix %1").arg(current_matrix_index_), [&](Batch& b) {
+        for (const char* table : {"LootMatrix", "LootMatrixIndex"}) {
+            std::vector<int64_t> rows;
+            db_.query(std::string("SELECT rowid FROM ") + table + " WHERE LootMatrixIndex=?;",
+                      [&](sqlite3_stmt* st) { rows.push_back(sqlite3_column_int64(st, 0)); }, {current_matrix_index_});
+            for (int64_t row : rows) b.remove(table, row);
+        }
+    });
+    if (!deleted) return;
     current_matrix_index_ = -1;
     matrix_table_->setRowCount(0);
     loot_table_->setRowCount(0);
@@ -487,9 +510,9 @@ void LootPanel::on_add_matrix_row() {
         "RarityTableIndex:", 1, 1, 99999, 1, &ok);
     if (!ok) return;
 
-    if (!change("INSERT INTO LootMatrix (LootMatrixIndex,LootTableIndex,RarityTableIndex,"
-                "percent,minToDrop,maxToDrop,id,flagID) VALUES (?,?,?,1.0,1,1,0,0);",
-                {current_matrix_index_, lti, rti})) return;
+    if (!editor_.insert("LootMatrix", {{"LootMatrixIndex", current_matrix_index_}, {"LootTableIndex", lti},
+                                       {"RarityTableIndex", rti}, {"percent", 1.0}, {"minToDrop", 1},
+                                       {"maxToDrop", 1}, {"id", 0}, {"flagID", 0}})) return;
     populate_matrix_rows(current_matrix_index_);
     emit status_message(QString("Added LootMatrix row LTI=%1 RTI=%2").arg(lti).arg(rti));
 }
@@ -500,19 +523,18 @@ void LootPanel::on_remove_matrix_row() {
     auto* lti_item = matrix_table_->item(row, 0);
     if (!lti_item) return;
     int lti = lti_item->text().toInt();
-    if (!change("DELETE FROM LootMatrix WHERE rowid=?;", {rowid_of(matrix_table_, row)})) return;
+    if (!editor_.remove("LootMatrix", {rowid_of(matrix_table_, row).toLongLong()})) return;
     populate_matrix_rows(current_matrix_index_);
     emit status_message(QString("Removed LootMatrix row LTI=%1").arg(lti));
 }
 
 void LootPanel::on_add_loot_item() {
     if (current_loot_table_index_ < 0 || !db_.is_open()) return;
-    bool ok;
-    int lot = QInputDialog::getInt(this, "Add Item to LootTable",
-        "Item LOT:", 0, 0, 999999, 1, &ok);
-    if (!ok) return;
-    if (!change("INSERT INTO LootTable (itemid,LootTableIndex,id,MissionDrop,sortPriority) "
-                "VALUES (?,?,0,0,0);", {lot, current_loot_table_index_})) return;
+    const auto chosen = pick(this, names_, "Objects", "id");
+    if (!chosen) return;
+    const int lot = static_cast<int>(*chosen);
+    if (!editor_.insert("LootTable", {{"itemid", lot}, {"LootTableIndex", current_loot_table_index_},
+                                      {"id", 0}, {"MissionDrop", 0}, {"sortPriority", 0}})) return;
     populate_loot_table(current_loot_table_index_);
     emit status_message(QString("Added LOT %1 to LootTable %2").arg(lot).arg(current_loot_table_index_));
 }
@@ -523,7 +545,7 @@ void LootPanel::on_remove_loot_item() {
     auto* lot_item = loot_table_->item(row, 0);
     if (!lot_item) return;
     int lot = lot_item->text().toInt();
-    if (!change("DELETE FROM LootTable WHERE rowid=?;", {rowid_of(loot_table_, row)})) return;
+    if (!editor_.remove("LootTable", {rowid_of(loot_table_, row).toLongLong()})) return;
     populate_loot_table(current_loot_table_index_);
     emit status_message(QString("Removed LOT %1 from LootTable %2").arg(lot).arg(current_loot_table_index_));
 }

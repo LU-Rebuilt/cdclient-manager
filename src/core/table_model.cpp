@@ -1,24 +1,17 @@
 #include "table_model.h"
-#include "undo_commands.h"
 
 #include <QColor>
+#include <algorithm>
 
 namespace cdclient_manager {
 
-// The fewest digits that give the same number again. FDB numbers are 32-bit floats.
-static QString number_text(double value) {
-    const bool is_float = static_cast<double>(static_cast<float>(value)) == value;
-    for (int digits = 6; digits < 17; ++digits) {
-        const QString text = QString::number(value, 'g', digits);
-        if (is_float ? text.toFloat() == static_cast<float>(value) : text.toDouble() == value) return text;
-    }
-    return QString::number(value, 'g', 17);
+TableModel::TableModel(Editor& editor, Names& names, QObject* parent)
+    : QAbstractTableModel(parent), editor_(editor), db_(editor.db()), names_(names) {
+    connect(&editor_, &Editor::changed, this, &TableModel::follow);
 }
 
-TableModel::TableModel(DbManager& db, QUndoStack* undo_stack, QObject* parent)
-    : QAbstractTableModel(parent), db_(db), undo_stack_(undo_stack) {}
-
 void TableModel::load(const std::string& table, const std::string& where_clause) {
+    if (table != table_) sort_column_ = -1;
     table_ = table;
     where_ = where_clause;
     reload();
@@ -30,72 +23,62 @@ void TableModel::reload() {
     beginResetModel();
     columns_.clear();
     rows_.clear();
-
+    QString error;
     try {
-        db_.query("PRAGMA table_info(" + DbManager::quoted(table_) + ");", [&](sqlite3_stmt* s) {
-            const QString type = QString::fromUtf8(reinterpret_cast<const char*>(sqlite3_column_text(s, 2))).toUpper();
-            const Kind kind = type.contains("INT") ? Kind::Integer
-                            : type.contains("REAL") ? Kind::Real
-                            : type.contains("TEXT") ? Kind::Text : Kind::Other;
-            columns_.push_back({reinterpret_cast<const char*>(sqlite3_column_text(s, 1)), kind});
-        });
-
+        columns_ = db_.columns(table_);
         std::string sql = "SELECT rowid, * FROM " + DbManager::quoted(table_);
         if (!where_.empty()) sql += " WHERE " + where_;
-
         db_.query(sql, [&](sqlite3_stmt* s) {
-            Row row;
-            row.rowid = sqlite3_column_int64(s, 0);
+            Row row{sqlite3_column_int64(s, 0), {}};
             const int count = sqlite3_column_count(s);
             row.cells.reserve(count - 1);
-            for (int i = 1; i < count; ++i) {
-                switch (sqlite3_column_type(s, i)) {
-                    case SQLITE_NULL: row.cells.emplace_back(); break;
-                    case SQLITE_INTEGER: row.cells.emplace_back(static_cast<qlonglong>(sqlite3_column_int64(s, i))); break;
-                    case SQLITE_FLOAT: row.cells.emplace_back(sqlite3_column_double(s, i)); break;
-                    case SQLITE_BLOB:
-                        row.cells.emplace_back(QByteArray(static_cast<const char*>(sqlite3_column_blob(s, i)), sqlite3_column_bytes(s, i)));
-                        break;
-                    default:
-                        row.cells.emplace_back(db_.text(s, i));
-                }
-            }
+            for (int i = 1; i < count; ++i) row.cells.push_back(db_.value(s, i));
             rows_.push_back(std::move(row));
         });
+        sort_rows();
     } catch (const DbError& e) {
         rows_.clear();
-        endResetModel();
-        emit edit_error(QString::fromUtf8(e.what()));
-        return;
+        error = QString::fromUtf8(e.what());
     }
-
     endResetModel();
+    if (!error.isEmpty()) emit edit_error(error);
 }
 
-int TableModel::rowCount(const QModelIndex&) const {
-    return static_cast<int>(rows_.size());
+int TableModel::rowCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : static_cast<int>(rows_.size());
 }
 
-int TableModel::columnCount(const QModelIndex&) const {
-    return static_cast<int>(columns_.size());
+int TableModel::columnCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : static_cast<int>(columns_.size());
+}
+
+int TableModel::row_of(int64_t rowid) const {
+    const auto it = std::find_if(rows_.begin(), rows_.end(), [&](const Row& r) { return r.rowid == rowid; });
+    return it == rows_.end() ? -1 : static_cast<int>(it - rows_.begin());
 }
 
 QVariant TableModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid()) return {};
     const QVariant v = value(index);
-    if (role == Qt::ForegroundRole) return v.isValid() ? QVariant() : QVariant(QColor(Qt::gray));
-    if (role != Qt::DisplayRole && role != Qt::EditRole) return {};
-    if (!v.isValid()) return role == Qt::DisplayRole ? "NULL" : "";
-    if (v.typeId() == QMetaType::Double) return number_text(v.toDouble());
-    if (v.typeId() == QMetaType::QByteArray) return QString("(%1 bytes)").arg(v.toByteArray().size());
-    return v.toString();
+    switch (role) {
+        case Qt::DisplayRole: return v.isValid() ? DbManager::display(v) : "NULL";
+        case Qt::EditRole: return DbManager::display(v);
+        case Qt::ForegroundRole: return v.isValid() ? QVariant() : QVariant(QColor(Qt::gray));
+        case Qt::ToolTipRole: {
+            const QString meaning = names_.meaning(table_, columns_[index.column()].name, v);
+            return meaning.isEmpty() ? QVariant() : QVariant(meaning);
+        }
+        default: return {};
+    }
 }
 
 QVariant TableModel::headerData(int section, Qt::Orientation orientation, int role) const {
-    if (role != Qt::DisplayRole) return {};
-    if (orientation == Qt::Horizontal)
-        return QString::fromStdString(columns_[section].name);
-    return section + 1;
+    if (orientation == Qt::Vertical) return role == Qt::DisplayRole ? QVariant(section + 1) : QVariant();
+    const std::string& name = columns_[section].name;
+    if (role == Qt::DisplayRole) return QString::fromStdString(name);
+    if (role == Qt::ToolTipRole)
+        if (const Relation* r = relation_of(table_, name)) return QString("Refers to %1.%2").arg(r->parent, r->parent_column);
+    return {};
 }
 
 Qt::ItemFlags TableModel::flags(const QModelIndex& index) const {
@@ -105,28 +88,58 @@ Qt::ItemFlags TableModel::flags(const QModelIndex& index) const {
     return f;
 }
 
+static bool less(const QVariant& a, const QVariant& b) {
+    auto rank = [](const QVariant& v) {
+        if (!v.isValid()) return 0;
+        return v.typeId() == QMetaType::LongLong || v.typeId() == QMetaType::Double ? 1 : 2;
+    };
+    const int ra = rank(a), rb = rank(b);
+    if (ra != rb) return ra < rb;
+    if (ra == 1) {
+        if (a.typeId() == QMetaType::LongLong && b.typeId() == QMetaType::LongLong) return a.toLongLong() < b.toLongLong();
+        return a.toDouble() < b.toDouble();
+    }
+    return ra == 2 && a.toString().compare(b.toString(), Qt::CaseInsensitive) < 0;
+}
+
+void TableModel::sort_rows() {
+    if (sort_column_ < 0 || sort_column_ >= static_cast<int>(columns_.size())) {
+        std::sort(rows_.begin(), rows_.end(), [](const Row& a, const Row& b) { return a.rowid < b.rowid; });
+        return;
+    }
+    const int c = sort_column_;
+    if (sort_order_ == Qt::AscendingOrder)
+        std::stable_sort(rows_.begin(), rows_.end(), [c](const Row& a, const Row& b) { return less(a.cells[c], b.cells[c]); });
+    else
+        std::stable_sort(rows_.begin(), rows_.end(), [c](const Row& a, const Row& b) { return less(b.cells[c], a.cells[c]); });
+}
+
+void TableModel::sort(int column, Qt::SortOrder order) {
+    if (column == sort_column_ && order == sort_order_) return;
+    sort_column_ = column;
+    sort_order_ = order;
+    emit layoutAboutToBeChanged();
+    const QModelIndexList old = persistentIndexList();
+    std::vector<int64_t> ids;
+    for (const QModelIndex& i : old) ids.push_back(rows_[i.row()].rowid);
+    sort_rows();
+    QModelIndexList now;
+    for (qsizetype i = 0; i < old.size(); ++i) now.append(index(row_of(ids[i]), old[i].column()));
+    changePersistentIndexList(old, now);
+    emit layoutChanged();
+}
+
 bool TableModel::setData(const QModelIndex& index, const QVariant& typed, int role) {
     if (role != Qt::EditRole || !index.isValid() || !(flags(index) & Qt::ItemIsEditable)) return false;
 
     const QString text = typed.toString();
     if (text == data(index, Qt::EditRole).toString()) return true;  // left as it was
-
-    const Column& column = columns_[index.column()];
-    QVariant value;
-    bool ok = true;
-    if (column.kind == Kind::Integer || column.kind == Kind::Real) {
-        const QString number = text.trimmed();
-        if (!number.isEmpty())
-            value = column.kind == Kind::Integer ? QVariant(number.toLongLong(&ok)) : QVariant(number.toDouble(&ok));
-    } else {
-        value = text;
-    }
-    if (!ok) {
-        emit edit_error(QString("%1 is not a %2. %3 was not changed.")
-            .arg(text, column.kind == Kind::Integer ? "whole number" : "number", QString::fromStdString(column.name)));
+    try {
+        return edit(index, DbManager::from_text(columns_[index.column()], text));
+    } catch (const DbError& e) {
+        emit edit_error(QString::fromUtf8(e.what()));
         return false;
     }
-    return edit(index, value);
 }
 
 bool TableModel::set_null(const QModelIndex& index) {
@@ -135,32 +148,31 @@ bool TableModel::set_null(const QModelIndex& index) {
 }
 
 bool TableModel::edit(const QModelIndex& index, const QVariant& new_value) {
-    const Row& row = rows_[index.row()];
-    const std::string& column = columns_[index.column()].name;
-    const QVariant old_value = value(index);
-    try {
-        write_cell(table_, row.rowid, column, new_value);
-    } catch (const DbError& e) {
-        emit edit_error(QString::fromUtf8(e.what()));
-        return false;
-    }
-    undo_stack_->push(new EditCellCommand(this, table_, row.rowid, column, old_value, new_value));
-    return true;
+    return editor_.set(table_, rows_[index.row()].rowid, columns_[index.column()].name, new_value);
 }
 
-void TableModel::write_cell(const std::string& table, int64_t rowid, const std::string& column, const QVariant& value) {
-    const int changed = db_.run("UPDATE " + DbManager::quoted(table) + " SET " + DbManager::quoted(column) +
-                                " = ? WHERE rowid = ?;", {value, static_cast<qlonglong>(rowid)});
-    if (changed != 1) throw DbError("The row is no longer in " + table + ". Load the table again.");
-
-    if (table != table_) return;
-    for (size_t r = 0; r < rows_.size(); ++r) {
-        if (rows_[r].rowid != rowid) continue;
-        for (size_t c = 0; c < columns_.size(); ++c) {
-            if (columns_[c].name != column) continue;
-            rows_[r].cells[c] = value;
-            const QModelIndex at = index(static_cast<int>(r), static_cast<int>(c));
-            emit dataChanged(at, at);
+void TableModel::follow(const std::vector<Change>& changes) {
+    for (const Change& c : changes) {
+        if (c.table != table_) continue;
+        const int row = row_of(c.rowid);
+        if (c.kind == Change::Kind::Delete) {
+            if (row < 0) continue;
+            beginRemoveRows({}, row, row);
+            rows_.erase(rows_.begin() + row);
+            endRemoveRows();
+        } else if (c.kind == Change::Kind::Insert) {
+            if (row >= 0) continue;
+            Row added{c.rowid, {}};
+            for (const auto& [name, value] : c.after) added.cells.push_back(value);
+            const int at = static_cast<int>(rows_.size());
+            beginInsertRows({}, at, at);  // at the end, whatever the order, so it can be seen
+            rows_.push_back(std::move(added));
+            endInsertRows();
+        } else if (row >= 0) {
+            for (const auto& [name, value] : c.after)
+                for (size_t i = 0; i < columns_.size(); ++i)
+                    if (columns_[i].name == name) rows_[row].cells[i] = value;
+            emit dataChanged(index(row, 0), index(row, static_cast<int>(columns_.size()) - 1));
         }
     }
 }

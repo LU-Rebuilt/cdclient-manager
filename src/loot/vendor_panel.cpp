@@ -12,8 +12,8 @@
 
 namespace cdclient_manager {
 
-VendorPanel::VendorPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
-    : QWidget(parent), db_(db), undo_stack_(undo_stack) {
+VendorPanel::VendorPanel(Editor& editor, QWidget* parent)
+    : QWidget(parent), db_(editor.db()), editor_(editor) {
 
     // ---- Left: vendor list -------------------------------------------------
     filter_edit_ = new QLineEdit;
@@ -115,6 +115,10 @@ VendorPanel::VendorPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0,0,0,0);
     layout->addWidget(main_splitter);
+    connect(&editor_, &Editor::changed, this, [this](const std::vector<Change>& changes) {
+        for (const Change& c : changes)
+            if (c.table == "VendorComponent") return on_vendor_selected();
+    });
 }
 
 void VendorPanel::reload() {
@@ -226,25 +230,17 @@ void VendorPanel::remember_shown() {
 void VendorPanel::on_save_vendor() {
     if (current_vendor_id_ < 0 || !db_.is_open()) return;
     // Only what was changed, so a number the boxes show rounded stays as it is.
-    std::string set;
-    std::vector<QVariant> values;
-    auto add = [&](const char* column, const QVariant& value, const QVariant& shown) {
-        if (value == shown) return;
-        set += (set.empty() ? "" : ", ") + std::string(column) + "=?";
-        values.push_back(value);
-    };
-    add("LootMatrixIndex", lmi_spin_->value(), shown_[0]);
-    add("buyScalar", buy_spin_->value(), shown_[1]);
-    add("sellScalar", sell_spin_->value(), shown_[2]);
-    add("refreshTimeSeconds", refresh_spin_->value(), shown_[3]);
-    if (values.empty()) return;
-    values.push_back(current_vendor_id_);
-    try {
-        db_.run("UPDATE VendorComponent SET " + set + " WHERE id=?;", values);
-    } catch (const DbError& e) {
-        QMessageBox::warning(this, "Not Saved", QString::fromUtf8(e.what()));
-        return;
-    }
+    const QVariant now[4] = {lmi_spin_->value(), buy_spin_->value(), sell_spin_->value(), refresh_spin_->value()};
+    static const char* columns[4] = {"LootMatrixIndex", "buyScalar", "sellScalar", "refreshTimeSeconds"};
+    const bool saved = editor_.run(QString("Edit vendor %1").arg(current_vendor_id_), [&](Batch& b) {
+        std::vector<int64_t> rows;
+        db_.query("SELECT rowid FROM VendorComponent WHERE id=?;",
+                  [&](sqlite3_stmt* st) { rows.push_back(sqlite3_column_int64(st, 0)); }, {current_vendor_id_});
+        for (int64_t row : rows)
+            for (int i = 0; i < 4; ++i)
+                if (now[i] != shown_[i]) b.set("VendorComponent", row, columns[i], now[i]);
+    });
+    if (!saved) return;
     remember_shown();
 
     populate_vendor_stock(lmi_spin_->value());

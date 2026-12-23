@@ -6,21 +6,20 @@
 //   2. Vendors        — VendorComponent browser + stock editor
 //   3. Objects        — Enemy/NPC/Smashable/Package drop table browser
 
-#include "core/db_manager.h"
+#include "core/editor.h"
 #include "loot_panel.h"
 #include "vendor_panel.h"
 #include "object_loot_panel.h"
 
 #include <QWidget>
 #include <QTabWidget>
-#include <QUndoStack>
 
 namespace cdclient_manager {
 
 class LootManagerPanel : public QWidget {
     Q_OBJECT
 public:
-    explicit LootManagerPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent = nullptr);
+    LootManagerPanel(Editor& editor, Names& names, QWidget* parent = nullptr);
 
     void reload();
 

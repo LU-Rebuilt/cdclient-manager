@@ -4,12 +4,12 @@
 
 namespace cdclient_manager {
 
-LootManagerPanel::LootManagerPanel(DbManager& db, QUndoStack* undo_stack, QWidget* parent)
+LootManagerPanel::LootManagerPanel(Editor& editor, Names& names, QWidget* parent)
     : QWidget(parent) {
 
-    loot_panel_   = new LootPanel(db, undo_stack, this);
-    vendor_panel_ = new VendorPanel(db, undo_stack, this);
-    object_panel_ = new ObjectLootPanel(db, undo_stack, this);
+    loot_panel_   = new LootPanel(editor, names, this);
+    vendor_panel_ = new VendorPanel(editor, this);
+    object_panel_ = new ObjectLootPanel(editor, this);
 
     tabs_ = new QTabWidget;
     tabs_->addTab(loot_panel_,   "Loot Matrices");

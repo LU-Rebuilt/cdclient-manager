@@ -6,9 +6,20 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <utility>
 #include <stdexcept>
 
 namespace cdclient_manager {
+
+// One column of a table. FDB has whole numbers, 32-bit floats and text.
+struct ColumnInfo {
+    enum class Kind { Integer, Real, Text, Other };
+    std::string name;
+    Kind kind;
+};
+
+// Named values of a row; an invalid QVariant is NULL.
+using RowValues = std::vector<std::pair<std::string, QVariant>>;
 
 class DbError : public std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -22,7 +33,9 @@ public:
     ~DbManager();
 
     // Open or re-open a database file.  Throws DbError on failure.
-    void open(const std::string& path);
+    // working: this is the database being edited (foreign keys on, write-ahead log). Off for
+    // files that are only looked at.
+    void open(const std::string& path, bool working = true);
     void close();
     bool is_open() const { return db_ != nullptr; }
 
@@ -44,6 +57,24 @@ public:
     // List all user tables in the database.
     std::vector<std::string> table_names();
 
+    std::vector<ColumnInfo> columns(const std::string& table);
+    bool has_table(const std::string& table);
+
+    // A result column: qlonglong, double, QString, QByteArray or invalid (NULL).
+    QVariant value(sqlite3_stmt* s, int column) const;
+    // Every column of one row; empty if it is not there.
+    RowValues row(const std::string& table, int64_t rowid);
+    // The first column of the first result row.
+    QVariant first(const std::string& sql, const std::vector<QVariant>& values = {});
+
+    // A value as shown, and what the user typed as a value. An empty text is NULL in a number
+    // column. Throws DbError if it is not a number.
+    static QString display(const QVariant& value);
+    static QVariant from_text(const ColumnInfo& column, const QString& text);
+
+    // Copy the database as it is now, row numbers included.
+    void copy_to(const std::string& path);
+
     // List column names for a given table.
     std::vector<std::string> column_names(const std::string& table);
 
@@ -56,6 +87,8 @@ public:
     // UTF-8; open() finds out which it is, and run() and query() store text the same way.
     QString text(sqlite3_stmt* s, int column) const;
     std::string encoded(const QString& text) const;  // text as the database stores it
+    bool is_1252() const { return is_1252_; }
+    static QByteArray to_1252(const QString& text);  // throws DbError for other letters
 
     // "name", safe to put in a statement.
     static std::string quoted(const std::string& name);
