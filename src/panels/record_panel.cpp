@@ -98,6 +98,8 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     chain_ = new ChainView(db_, names_);
     views_->addTab(sources_, "Where from");
     views_->addTab(chain_, "Chain");
+    preview_ = new PreviewView(db_);
+    views_->addTab(preview_, "Preview");
     connect(sources_, &SourcesView::open_record, this, &RecordPanel::open);
     connect(chain_, &ChainView::open_record, this, &RecordPanel::open);
     connect(views_, &QTabWidget::tabBarClicked, this, [this](int i) { if (i >= 0) view_ = i; });
@@ -340,6 +342,7 @@ void RecordPanel::show_current() {
         views_->setTabVisible(0, has_form);
         views_->setTabVisible(2, open_one && table == "Objects");
         views_->setTabVisible(3, open_one && table == "Missions");
+        views_->setTabVisible(4, open_one && table == "Objects");
         views_->setCurrentIndex(views_->isTabVisible(view_) ? view_ : has_form ? 0 : 1);
     }
     fill_view();
@@ -419,6 +422,7 @@ void RecordPanel::ask_npc() {
 
 void RecordPanel::fill_view() {
     if (views_->currentWidget() == sources_) sources_->show_item(key_);
+    if (views_->currentWidget() == preview_) preview_->show_object(key_);
     if (views_->currentWidget() == chain_) chain_->show_mission(key_);
 }
 

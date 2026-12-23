@@ -7,7 +7,8 @@ Qt6-based CDClient database manager for LEGO Universe.
 ## Features
 
 - **Objects & Missions** — One object, mission, skill, activity, zone, item set, buff, effect or precondition at a time, with its rows from the tables that describe it. Objects show their components: add or remove one, give an object its own copy of a shared one, or duplicate the whole object
-  - **New NPC** — A whole minifig NPC in one step: looks and clothes (also taken over from another one), missions, shop, health, skills and scripts
+  - **New NPC** — A whole minifig NPC in one step: looks and clothes (also taken over from another one), missions, shop, health, skills and scripts. A preview shows it while you choose
+  - **Preview** — An object's model in 3D with its animations, and its icon, from the client's files. Minifigs with their own face, prints, hair and what they wear
   - **Where from** — For any item: who drops or sells it, which mission, activity or level gives it, and how likely
   - **Chain** — For any mission: a map of the missions it needs and those that need it, with what can never be started
   - Missions and items also have a form: tasks, rewards, NPCs and what is said; or price, skills, look and set
@@ -42,6 +43,8 @@ Dependencies fetched automatically:
 - [tool-common](https://github.com/LU-Rebuilt/tool-common) — shared Qt widgets
 - [lu-assets](https://github.com/LU-Rebuilt/lu-assets) — `cdclient.fdb` reading and writing
 - [skill-editor](https://github.com/LU-Rebuilt/skill-editor) — the skill editor tab
+- [model-tools](https://github.com/LU-Rebuilt/model-tools) — the drawing of models
+- [gfx-editor](https://github.com/LU-Rebuilt/gfx-editor) — the drawing of minifigs' prints
 - [nlohmann/json](https://github.com/nlohmann/json) — JSON for behavior schema
 
 ## License

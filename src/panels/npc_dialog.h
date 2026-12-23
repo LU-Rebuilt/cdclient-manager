@@ -2,6 +2,7 @@
 // npc_dialog.h — "New NPC": fills in an NpcPlan.
 
 #include "core/npc.h"
+#include "preview_view.h"
 #include "core/relations.h"
 
 #include <QCheckBox>
@@ -40,6 +41,7 @@ private:
     QDoubleSpinBox *armor_, *buy_, *sell_;
     QListWidget *wears_, *skills_;
     QTreeWidget* missions_;
+    PreviewView* preview_;
 };
 
 } // namespace cdclient_manager

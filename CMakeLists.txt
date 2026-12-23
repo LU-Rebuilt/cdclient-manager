@@ -35,7 +35,25 @@ FetchContent_Declare(skill_editor
 FetchContent_MakeAvailable(skill_editor)
 set(SKILL_EDITOR ${skill_editor_SOURCE_DIR}/src)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Sql)
+# The NIF viewer's drawing, likewise
+FetchContent_Declare(model_tools
+    GIT_REPOSITORY https://github.com/LU-Rebuilt/model-tools.git
+    GIT_TAG main
+    SOURCE_SUBDIR sources-only
+)
+FetchContent_MakeAvailable(model_tools)
+set(NIF_VIEWER ${model_tools_SOURCE_DIR}/src/nif_viewer)
+
+# The GFX editor's drawing of Flash movies: the prints of minifigs
+FetchContent_Declare(gfx_editor
+    GIT_REPOSITORY https://github.com/LU-Rebuilt/gfx-editor.git
+    GIT_TAG main
+    SOURCE_SUBDIR sources-only
+)
+FetchContent_MakeAvailable(gfx_editor)
+set(GFX_EDITOR ${gfx_editor_SOURCE_DIR}/src)
+
+find_package(Qt6 REQUIRED COMPONENTS Widgets Sql OpenGL OpenGLWidgets)
 
 # lu_assets brings SQLite (the system's, or its own copy)
 find_package(SQLite3 QUIET)
@@ -71,6 +89,7 @@ add_executable(cdclient_manager
     src/core/locale_file.cpp                    src/core/locale_file.h
     src/core/lists.cpp                          src/core/lists.h
     src/core/npc.cpp                            src/core/npc.h
+    src/core/minifig.cpp                        src/core/minifig.h
     src/core/item_sources.cpp                   src/core/item_sources.h
     src/core/mission_graph.cpp                  src/core/mission_graph.h
     # Panels: top-level tab widgets
@@ -85,6 +104,13 @@ add_executable(cdclient_manager
     src/panels/sources_view.cpp                 src/panels/sources_view.h
     src/panels/chain_view.cpp                   src/panels/chain_view.h
     src/panels/npc_dialog.cpp                   src/panels/npc_dialog.h
+    src/core/client_files.cpp                   src/core/client_files.h
+    src/panels/preview_view.cpp                 src/panels/preview_view.h
+    # The NIF viewer's drawing
+    ${NIF_VIEWER}/nif_gl_widget.cpp         ${NIF_VIEWER}/nif_gl_widget.h
+    ${NIF_VIEWER}/model_animations.cpp      ${NIF_VIEWER}/model_animations.h
+    ${GFX_EDITOR}/movie_view.cpp            ${GFX_EDITOR}/movie_view.h
+    ${GFX_EDITOR}/document.cpp              ${GFX_EDITOR}/document.h
     # Loot & Vendors
     src/loot/loot_panel.cpp                     src/loot/loot_panel.h
     src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
@@ -104,8 +130,10 @@ add_executable(cdclient_manager
 )
 target_link_libraries(cdclient_manager PRIVATE
     qt_common
+    gl_viewport
     lu_assets
     Qt6::Widgets
+    Qt6::OpenGL
     Qt6::Sql
     SQLite::SQLite3
     nlohmann_json::nlohmann_json
@@ -117,6 +145,8 @@ target_include_directories(cdclient_manager PRIVATE
     src/loot
     src/skill_editor
     ${SKILL_EDITOR}
+    ${NIF_VIEWER}
+    ${GFX_EDITOR}
     ${skill_editor_SOURCE_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}   # for embedded_schema.h
 )
@@ -142,7 +172,14 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/compare.cpp
         src/core/locale_file.cpp
         src/core/lists.cpp
+        src/core/client_files.cpp
+        src/panels/preview_view.cpp                 src/panels/preview_view.h
+        ${NIF_VIEWER}/nif_gl_widget.cpp         ${NIF_VIEWER}/nif_gl_widget.h
+        ${NIF_VIEWER}/model_animations.cpp      ${NIF_VIEWER}/model_animations.h
+        ${GFX_EDITOR}/movie_view.cpp            ${GFX_EDITOR}/movie_view.h
+        ${GFX_EDITOR}/document.cpp              ${GFX_EDITOR}/document.h
         src/core/npc.cpp
+        src/core/minifig.cpp
         src/panels/npc_dialog.cpp                   src/panels/npc_dialog.h
         src/core/item_sources.cpp
         src/core/mission_graph.cpp
@@ -158,7 +195,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/loot/object_loot_panel.cpp              src/loot/object_loot_panel.h
         src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
     )
-    target_include_directories(cdclient_manager_tests PRIVATE src src/core)
-    target_link_libraries(cdclient_manager_tests PRIVATE lu_assets Qt6::Widgets SQLite::SQLite3)
+    target_include_directories(cdclient_manager_tests PRIVATE src src/core ${NIF_VIEWER} ${GFX_EDITOR})
+    target_link_libraries(cdclient_manager_tests PRIVATE gl_viewport lu_assets Qt6::Widgets Qt6::OpenGL SQLite::SQLite3)
     add_test(NAME cdclient_manager_tests COMMAND cdclient_manager_tests)
 endif()

@@ -15,8 +15,17 @@
 #include <QApplication>
 #include <QFile>
 #include <QSettings>
+#include <QSurfaceFormat>
 
 int main(int argc, char* argv[]) {
+    // The preview draws with the old fixed-function OpenGL.
+    QSurfaceFormat format;
+    format.setDepthBufferSize(24);
+    format.setSamples(4);
+    format.setProfile(QSurfaceFormat::CompatibilityProfile);
+    format.setVersion(2, 1);
+    QSurfaceFormat::setDefaultFormat(format);
+
     QApplication app(argc, argv);
     app.setOrganizationName("LU-Rebuilt");
     app.setApplicationName("CDClientManager");

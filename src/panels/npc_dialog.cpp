@@ -10,6 +10,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QTabWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace cdclient_manager {
@@ -47,7 +48,7 @@ void choose(QComboBox* box, int color) {
 
 NpcDialog::NpcDialog(DbManager& db, Names& names, QWidget* parent) : QDialog(parent), db_(db), names_(names) {
     setWindowTitle("New NPC");
-    resize(560, 640);
+    resize(1000, 680);
     name_ = new QLineEdit;
     name_->setPlaceholderText("What players see");
     internal_ = new QLineEdit;
@@ -80,7 +81,20 @@ NpcDialog::NpcDialog(DbManager& db, Names& names, QWidget* parent) : QDialog(par
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
     layout->addWidget(like);
-    layout->addWidget(pages, 1);
+    auto* middle = new QHBoxLayout;
+    middle->addWidget(pages, 1);
+    preview_ = new PreviewView(db_);
+    middle->addWidget(preview_, 1);
+    layout->addLayout(middle, 1);
+    // What it looks like, a moment after the last change
+    auto* later = new QTimer(this);
+    later->setSingleShot(true);
+    later->setInterval(150);
+    connect(later, &QTimer::timeout, this, [this] { preview_->show_minifig(plan()); });
+    for (QSpinBox* s : {hairstyle_, chestdecal_, eyebrows_, eyes_, mouth_}) connect(s, &QSpinBox::valueChanged, later, qOverload<>(&QTimer::start));
+    for (QComboBox* c : {chest_, legs_, haircolor_}) connect(c, &QComboBox::currentIndexChanged, later, qOverload<>(&QTimer::start));
+    for (auto signal : {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved}) connect(wears_->model(), signal, later, qOverload<>(&QTimer::start));
+    later->start();
     layout->addWidget(buttons);
 }
 
@@ -103,7 +117,7 @@ QWidget* NpcDialog::looks_page() {
     chest_ = colors();
     legs_ = colors();
     haircolor_ = colors();
-    hairstyle_ = number(0, 100000, 0, "0: none, e.g. under a hat");
+    hairstyle_ = number(0, 13, 0, "0: none. A hat hides the hair. 11 to 13 are bald: the client has only 1 to 10");
     chestdecal_ = number(0, 100000, 0, "MinifigDecals_Torsos");
     eyebrows_ = number(0, 100000, 1, "MinifigDecals_Eyebrows");
     eyes_ = number(0, 100000, 1, "MinifigDecals_Eyes");
