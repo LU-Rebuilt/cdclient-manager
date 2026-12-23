@@ -28,7 +28,7 @@ Qt6-based CDClient database manager for LEGO Universe.
 - **Loot & Vendors** — Loot matrices, object loot and vendor stock, and *Try it*: smash an enemy or open a package thousands of times and see what comes out
 - **Skill Editor** — The behavior tree editor, built from the [skill-editor](https://github.com/LU-Rebuilt/skill-editor) repo
 - **Changes & Checks** — What you changed since the backup, or how two databases differ, also as SQL; SQL files can be imported, with a preview first; and references that lead nowhere
-- **Merge** — Several databases (`.sqlite` or `.fdb`) beside the open one, cell by cell, and which of their changes it takes over. With the database they were all made from, it knows what each one changed and removed, shows where they conflict, and can give new numbers to different things that got the same one. One undo step
+- **Merge** — Several databases (`.sqlite` or `.fdb`) beside the open one, cell by cell, and which of their changes it takes over. With the database they were all made from, it knows what each one changed and removed, shows where they conflict, and can give new numbers to different things that got the same one. The game text (`locale.xml`) goes with it. One undo step
 - **Relations** and **ER Diagram** — The relations of the original database, from its own diagram, which can be added as foreign keys
 - Opens `.sqlite` and `cdclient.fdb`, and exports `cdclient.fdb`
 - Undo and redo for every edit (the skill editor has its own)
@@ -39,6 +39,7 @@ Qt6-based CDClient database manager for LEGO Universe.
 - A `.fdb` is converted to a SQLite file that you name. The `.fdb` itself is not changed; use *File > Export as cdclient.fdb*
 - Text is kept in the encoding the file uses (the game's is Windows-1252) and exported as Windows-1252
 - Names come from the client's `locale.xml` when it is found beside the database, in `../locale/`, or loaded from the File menu. Text edits are written to that file at once, and only the edited phrases change. The first edit makes a copy, `locale.before-edits.xml`
+- *Merge* takes a database's game text from the `locale.xml` beside it or in `../locale/`, or from one you choose
 - *Changes & Checks* and the SQL files cover the database, not the game text
 
 ## Building

@@ -24,6 +24,9 @@ public:
     // A null QString: there is no such text. language: empty = the first one.
     QString text(const QString& id, const QString& language = {}) const;
 
+    // Phrase IDs with their texts by language, UTF-8.
+    const std::map<std::string, std::map<std::string, std::string>>& phrases() const { return file_.phrases(); }
+
     // Change one text in memory; a null one takes it out. save() writes the file.
     void set(const QString& id, const QString& language, const QString& text);
     // The first time, a copy is made beside it: "locale.before-edits.xml". Throws DbError.
@@ -38,6 +41,9 @@ private:
     lu::assets::LocaleFile file_;
     QStringList languages_;
 };
+
+// The locale.xml that belongs to a database: beside it, or in ../locale as in the client. Empty: none.
+QString locale_beside(const QString& database);
 
 // The texts a row of a table can have: phrase ID = "<table>_<key>_<suffix>".
 struct PhraseKind { const char *table, *suffix, *label; bool long_text; };

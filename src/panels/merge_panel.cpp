@@ -35,8 +35,18 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     base_name_->setPlaceholderText("not known: every difference then counts as a change, and no row as removed");
     auto* choose_base = new QPushButton("Choose…");
     auto* no_base = new QPushButton("None");
+    base_text_button_ = new QPushButton("Game text…");
+    base_text_button_->setToolTip("Its locale.xml, if that is not beside it or in ../locale");
+    text_ = new QPushButton("Game text…");
+    text_->setToolTip("The locale.xml of the chosen database, if that is not beside it or in ../locale");
+    auto ask_text = [this](int source) {
+        const QString path = QFileDialog::getOpenFileName(this, "Its game text", {}, "locale.xml (*.xml)");
+        if (!path.isEmpty()) set_text(source, path);
+    };
+    connect(base_text_button_, &QPushButton::clicked, this, [=] { ask_text(-1); });
+    connect(text_, &QPushButton::clicked, this, [=, this] { if (list_->currentRow() >= 0) ask_text(list_->currentRow()); });
     list_ = new QListWidget;
-    list_->setMaximumHeight(90);
+    list_->setMaximumHeight(125);
     auto* add = new QPushButton("Add databases…");
     remove_ = new QPushButton("Remove");
     compare_ = new QPushButton("Compare");
@@ -64,6 +74,7 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
         if (row < 0) return;
         delete list_->takeItem(row);
         sources_.erase(sources_.begin() + row);
+        show_files();
         numbers_.clear();
         forget();
     });
@@ -81,9 +92,10 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     top->addWidget(new QLabel("All made from"));
     top->addWidget(base_name_, 1);
     top->addWidget(choose_base);
+    top->addWidget(base_text_button_);
     top->addWidget(no_base);
     auto* side = new QVBoxLayout;
-    for (auto* b : {add, remove_, compare_}) side->addWidget(b);
+    for (auto* b : {add, text_, remove_, compare_}) side->addWidget(b);
     auto* middle = new QHBoxLayout;
     middle->addWidget(list_, 1);
     middle->addLayout(side);
@@ -109,12 +121,14 @@ void MergePanel::reload() {
 void MergePanel::forget() {
     plan_ = {};
     tree_->clear();
-    about_->setText("Add the databases whose changes should go into the open one. The game text in locale.xml is not compared.");
+    about_->setText("Add the databases whose changes should go into the open one.");
     renumber_->hide();
     merge_->hide();
     only_conflicts_->hide();
     compare_->setEnabled(db_.is_open() && !sources_.empty());
     remove_->setEnabled(!sources_.empty());
+    text_->setEnabled(!sources_.empty());
+    base_text_button_->setEnabled(!base_.empty());
 }
 
 std::string MergePanel::as_sqlite(const QString& path) {
@@ -133,7 +147,9 @@ bool MergePanel::set_base(const QString& path) {
         emit editor_.failed(QString::fromUtf8(e.what()));
         return false;
     }
-    base_name_->setText(path);
+    base_file_ = path;
+    base_text_ = path.isEmpty() ? QString() : locale_beside(path);
+    show_files();
     numbers_.clear();
     forget();
     return true;
@@ -143,7 +159,7 @@ bool MergePanel::add_source(const QString& path) {
     Busy busy;
     try {
         if (db_.is_open() && QFileInfo(path) == QFileInfo(QString::fromStdString(db_.path()))) throw DbError("That is the open database.");
-        MergeSource source{QFileInfo(path).fileName(), as_sqlite(path)};
+        MergeSource source{QFileInfo(path).fileName(), as_sqlite(path), locale_beside(path)};
         // Two files of one name: with their folders
         for (const MergeSource& s : sources_)
             if (s.name == source.name) source.name = QFileInfo(path).dir().dirName() + "/" + source.name;
@@ -153,16 +169,31 @@ bool MergePanel::add_source(const QString& path) {
         return false;
     }
     list_->addItem(path);
+    list_->setCurrentRow(list_->count() - 1);
+    list_->item(list_->count() - 1)->setData(Qt::UserRole, path);
+    show_files();
     numbers_.clear();
     forget();
     return true;
+}
+
+void MergePanel::set_text(int source, const QString& path) {
+    (source < 0 ? base_text_ : sources_.at(static_cast<size_t>(source)).text) = path;
+    show_files();
+    forget();
+}
+
+void MergePanel::show_files() {
+    auto with = [](const QString& file, const QString& text) { return file + (text.isEmpty() ? QString("   (no game text found)") : "   with " + text); };
+    base_name_->setText(base_file_.isEmpty() ? QString() : with(base_file_, base_text_));
+    for (int i = 0; i < list_->count(); ++i) list_->item(i)->setText(with(list_->item(i)->data(Qt::UserRole).toString(), sources_[static_cast<size_t>(i)].text));
 }
 
 bool MergePanel::compare() {
     if (!db_.is_open() || sources_.empty()) return false;
     Busy busy;
     try {
-        plan_ = plan_merge(db_, base_, sources_, numbers_);
+        plan_ = plan_merge(db_, base_, sources_, numbers_, &names_.locale(), base_text_);
     } catch (const DbError& e) {
         forget();
         about_->setText(QString::fromUtf8(e.what()));
@@ -255,11 +286,12 @@ void MergePanel::show_plan() {
                 leaf->setData(0, ToRole, static_cast<qulonglong>(i + 1));
                 leaf->setData(0, LeafRole, true);
                 if (item.kind == MergeItem::Kind::Edit) {
+                    auto cell = [&](const QVariant& v) { return !v.isValid() && name == kGameText ? QString("no text") : shown(v); };
                     leaf->setText(kWhere, QString::fromStdString(item.column));
-                    leaf->setText(kBase, item.has_base ? shown(item.base) : QString("no such row"));
-                    leaf->setText(kMine, shown(item.mine));
+                    leaf->setText(kBase, item.has_base ? cell(item.base) : name == kGameText ? QString("not known") : QString("no such row"));
+                    leaf->setText(kMine, cell(item.mine));
                     for (const MergeOption& o : item.options)
-                        for (int s : o.from) leaf->setText(kSources + s, shown(o.value));
+                        for (int s : o.from) leaf->setText(kSources + s, cell(o.value));
                 } else {
                     if (leaf != row) leaf->setText(kWhere, "the row");
                     leaf->setText(kBase, item.has_base ? "there" : "not there");
@@ -288,7 +320,7 @@ void MergePanel::show_plan() {
             if (row->childCount() && row->data(0, LeafRole).toBool() == false) row->setExpanded(true);
         }
         table->setData(0, ToRole, static_cast<qulonglong>(to));
-        table->setText(0, QString("%1: %2").arg(QString::fromStdString(name), counted(rows, "row", "rows")) + (in_conflict ? QString(", %1 with a conflict").arg(in_conflict) : ""));
+        table->setText(0, name == kGameText ? "Game text: " + counted(rows, "text", "texts") : QString("%1: %2").arg(QString::fromStdString(name), counted(rows, "row", "rows")) + (in_conflict ? QString(", %1 with a conflict").arg(in_conflict) : ""));
         if (hidden) (new QTreeWidgetItem(table, {QString("… and %1 more rows. A click on the table's own line is for them too.").arg(hidden)}))->setDisabled(true);
         if (table->childCount()) tables.push_back(table);
         else delete table;
@@ -323,7 +355,7 @@ void MergePanel::show_plan() {
             const auto& [source, table, number] = key;
             some << QString("%1 %2 is now %3").arg(QString::fromStdString(table)).arg(number).arg(to);
         }
-        about << QString("%1 a new number: %2. Game text, scripts, zones and behavior parameters still have the old ones.").arg(counted(numbers_.size(), "thing got", "things got"), some.join(", "));
+        about << QString("%1 a new number: %2. Scripts, zones and behavior parameters still have the old ones.").arg(counted(numbers_.size(), "thing got", "things got"), some.join(", "));
     }
     about << plan_.notes;
     about_->setText(about.join("\n"));

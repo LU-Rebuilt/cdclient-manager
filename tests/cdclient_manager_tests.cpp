@@ -264,6 +264,51 @@ static void test_merge() {
     undo.undo();
     CHECK(compare(db, file("before.sqlite")).empty());
 
+    // The game text goes with it
+    {
+        auto write = [&](const char* name, const QByteArray& phrases) {
+            QDir().mkpath(QFileInfo(dir.filePath(name)).path());
+            QFile out(dir.filePath(name));
+            CHECK(out.open(QIODevice::WriteOnly));
+            out.write("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<localization version=\"1.200000\">\n    <locales count=\"2\">\n        <locale>en_US</locale>\n"
+                      "        <locale>de_DE</locale>\n    </locales>\n    <phrases count=\"3\">\n" + phrases + "    </phrases>\n</localization>\n");
+        };
+        auto phrase = [](const char* id, const char* en, const char* de) {
+            QByteArray out = QByteArray("        <phrase id=\"") + id + "\">\n";
+            if (en) out += QByteArray("            <translation locale=\"en_US\">") + en + "</translation>\n";
+            if (de) out += QByteArray("            <translation locale=\"de_DE\">") + de + "</translation>\n";
+            return out + "        </phrase>\n";
+        };
+        const QByteArray one = phrase("Objects_1_name", "One", "Eins"), ui = phrase("UI_OK", "OK", "OK");
+        write("t/base.xml", one + ui + phrase("Objects_4_name", "Four", "Vier"));
+        write("t/open.xml", one + ui + phrase("Objects_4_name", "Four", "Vier"));
+        write("t/a.xml", phrase("Objects_1_name", "One a", "Eins") + ui + phrase("Objects_5_name", "Five a", nullptr));
+        write("t/b.xml", phrase("Objects_1_name", "One b", "Eins b") + ui + phrase("Objects_4_name", "Four", "Vier") + phrase("Objects_5_name", "Five b", "F\xC3\xBCnf"));
+        LocaleFile locale;
+        locale.load(dir.filePath("t/open.xml"));
+        const std::string was = locale.content();
+        auto with_text = sources;
+        with_text[0].text = dir.filePath("t/a.xml");
+        with_text[1].text = dir.filePath("t/b.xml");
+        MergePlan texts = plan_merge(db, base, with_text, numbers, &locale, dir.filePath("t/base.xml"));
+        std::map<std::string, const MergeItem*> by;
+        for (const MergeItem& i : texts.items)
+            if (i.table == kGameText) by[i.key.front().second.toString().toStdString() + " " + i.column] = &i;
+        CHECK(by.size() == 7 && by.contains("Objects_5_name en_US") && by.contains("Objects_6_name de_DE") && !by.contains("Objects_5_name de_DE"));
+        CHECK(by["Objects_1_name en_US"]->conflict && !by["Objects_1_name de_DE"]->conflict && !by["Objects_4_name en_US"]->conflict);
+        editor.set_locale(&locale);
+        CHECK(editor.run("Merge", [&](Batch& batch) { apply_merge(batch, texts); }));
+        CHECK(locale.text("Objects_1_name") == "One" && locale.text("Objects_1_name", "de_DE") == "Eins b" && locale.text("Objects_4_name").isNull());
+        CHECK(locale.text("Objects_5_name") == "Five a" && locale.text("Objects_6_name") == "Five b" && locale.text("Objects_6_name", "de_DE") == QString::fromUtf8("F\xC3\xBCnf"));
+        undo.undo();
+        for (const char* id : {"Objects_1_name", "Objects_4_name", "UI_OK"}) CHECK(!locale.text(id).isNull());
+        CHECK(locale.text("Objects_5_name").isNull() && locale.content().size() == was.size());
+        // Without the one they were made from, nothing is taken out
+        texts = plan_merge(db, "", {{"a", a, dir.filePath("t/a.xml")}}, {}, &locale);
+        CHECK(std::none_of(texts.items.begin(), texts.items.end(), [](const MergeItem& i) { return i.table == kGameText && !i.options.front().value.isValid(); }));
+        editor.set_locale(nullptr);
+    }
+
     // Without the base nothing counts as removed
     plan = plan_merge(db, "", {{"a", a}});
     CHECK(plan.clashes.empty() && !item(plan, "Objects", 4, Kind::Remove) && item(plan, "Objects", 1, Kind::Edit, "type"));

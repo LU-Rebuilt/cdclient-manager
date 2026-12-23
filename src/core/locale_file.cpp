@@ -49,6 +49,13 @@ QString phrase_id(const PhraseKind& kind, qlonglong key) {
     return QString("%1_%2_%3").arg(kind.table).arg(key).arg(kind.suffix);
 }
 
+QString locale_beside(const QString& database) {
+    const QString folder = QFileInfo(database).absolutePath();
+    for (const QString& path : {folder + "/locale.xml", folder + "/../locale/locale.xml"})
+        if (QFileInfo(path).isFile()) return QFileInfo(path).canonicalFilePath();
+    return {};
+}
+
 void LocaleFile::load(const QString& path) {
     QFile in(path);
     if (!in.open(QIODevice::ReadOnly)) throw DbError("Could not open " + path.toStdString());

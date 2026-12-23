@@ -1,8 +1,10 @@
 #include "merge.h"
 #include "editor.h"
+#include "locale_file.h"
 #include "relations.h"
 #include "panels/form_panel.h"  // task_types()
 
+#include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSet>
@@ -75,7 +77,7 @@ struct Parent {
 // Everything that has a number of its own which other rows may refer to
 const std::set<Parent>& parents() {
     static const std::set<Parent> all = [] {
-        std::set<Parent> out{{"MissionTasks", "uid"}};
+        std::set<Parent> out{{"MissionTasks", "uid"}, {"ItemSets", "setID"}, {"PropertyTemplate", "id"}, {"MissionEmail", "ID"}, {"ZoneLoadingTips", "id"}};
         for (const Relation& r : relations()) out.insert({r.parent, r.parent_column});
         for (const ComponentType& c : component_types())
             if (*c.table) out.insert({c.table, c.key});
@@ -124,6 +126,21 @@ public:
             if (const Relation* r = relation_of(table, columns[i])) one(r->parent, row[i]);
             else if (parents().contains({table, columns[i]})) one(table, row[i]);
         }
+    }
+
+    // "Objects_1727_name", with the number of the object it is about
+    std::string phrase(const std::string& id) const {
+        const size_t first = id.find('_'), second = id.find('_', first == std::string::npos ? first : first + 1);
+        if (to_.empty() || second == std::string::npos) return id;
+        const QString digits = QString::fromStdString(id.substr(first + 1, second - first - 1));
+        bool number = false;
+        const qlonglong old = digits.toLongLong(&number);
+        std::string table = id.substr(0, first);
+        if (const Relation* r = relation_of(table, "id")) table = r->parent;  // MissionText: of the mission
+        const auto it = to_.find(table);
+        if (!number || it == to_.end()) return id;
+        const auto to = it->second.find(old);
+        return to == it->second.end() ? id : id.substr(0, first + 1) + std::to_string(to->second) + id.substr(second);
     }
 
 private:
@@ -244,9 +261,74 @@ std::map<qlonglong, QStringList> meanings(DbManager& db, const Parent& parent, c
     return out;
 }
 
+using Texts = std::map<std::string, std::map<std::string, std::string>>;
+
+void plan_text(MergePlan& plan, const LocaleFile& mine, const QString& base_path, const std::vector<MergeSource>& sources, const std::vector<Numbers>& numbers) {
+    const bool based = !base_path.isEmpty();
+    LocaleFile base;
+    if (based) base.load(base_path);
+    std::vector<std::optional<Texts>> theirs(sources.size());
+    std::vector<QStringList> languages(sources.size());
+    std::set<std::string> ids;
+    for (size_t s = 0; s < sources.size(); ++s) {
+        if (sources[s].text.isEmpty()) {
+            plan.notes << QString("%1: no locale.xml was found for it, so its game text is not compared.").arg(sources[s].name);
+            continue;
+        }
+        if (QFileInfo(sources[s].text) == QFileInfo(mine.path())) {
+            plan.notes << QString("%1 has the same locale.xml as the open database.").arg(sources[s].name);
+            continue;
+        }
+        LocaleFile file;
+        file.load(sources[s].text);
+        languages[s] = file.languages();
+        QStringList more;
+        for (const QString& l : file.languages())
+            if (!mine.languages().contains(l)) more << l;
+        if (!more.isEmpty()) plan.notes << QString("%1 has languages the open game text does not have; they are left out: %2").arg(sources[s].name, more.join(", "));
+        theirs[s].emplace();
+        for (const auto& [id, texts] : file.phrases()) (*theirs[s])[numbers[s].phrase(id)] = texts;
+        for (const auto& [id, texts] : *theirs[s]) ids.insert(id);
+    }
+    if (based)
+        for (const auto& [id, texts] : base.phrases()) ids.insert(id);
+    auto text = [](const Texts& all, const std::string& id, const std::string& language) {
+        const auto phrase = all.find(id);
+        if (phrase == all.end()) return QVariant();
+        const auto t = phrase->second.find(language);
+        return t == phrase->second.end() ? QVariant() : QVariant(QString::fromStdString(t->second));
+    };
+    for (const std::string& id : ids)
+        for (const QString& language : mine.languages()) {
+            const std::string l = language.toStdString();
+            MergeItem item;
+            item.table = kGameText;
+            item.key = {{"phrase", QString::fromStdString(id)}};
+            item.column = l;
+            item.has_mine = true;
+            item.has_base = based;
+            item.mine = text(mine.phrases(), id, l);
+            item.base = based ? text(base.phrases(), id, l) : QVariant();
+            const QVariant from = based ? item.base : item.mine;
+            for (size_t s = 0; s < theirs.size(); ++s) {
+                if (!theirs[s] || !languages[s].contains(language)) continue;
+                const QVariant value = text(*theirs[s], id, l);
+                if (same(value, from) || same(value, item.mine) || (!based && !value.isValid())) continue;
+                auto o = std::find_if(item.options.begin(), item.options.end(), [&](const MergeOption& x) { return same(x.value, value); });
+                if (o == item.options.end()) o = item.options.insert(o, {value, {}, {}});
+                o->from.push_back(static_cast<int>(s));
+            }
+            if (item.options.empty()) continue;
+            item.conflict = item.options.size() > 1 || !same(item.mine, from);
+            item.choice = item.conflict ? -1 : 0;
+            plan.items.push_back(std::move(item));
+        }
+}
+
 } // namespace
 
-MergePlan plan_merge(DbManager& mine, const std::string& base_path, const std::vector<MergeSource>& sources, const NewNumbers& new_ones) {
+MergePlan plan_merge(DbManager& mine, const std::string& base_path, const std::vector<MergeSource>& sources, const NewNumbers& new_ones, const LocaleFile* open_text,
+                     const QString& base_text) {
     MergePlan plan;
     const bool with_base = !base_path.empty();
     std::unique_ptr<DbManager> base = with_base ? opened(base_path) : nullptr;
@@ -419,6 +501,9 @@ MergePlan plan_merge(DbManager& mine, const std::string& base_path, const std::v
         }
     }
 
+    if (open_text && open_text->is_loaded()) plan_text(plan, *open_text, base_text, sources, numbers);
+    else if (open_text) plan.notes << "No game text is open (File > Load game text), so none is compared.";
+
     if (!with_base) return plan;
     for (const Parent& p : parents()) {
         if (!columns_of.contains(p.table)) continue;
@@ -493,6 +578,18 @@ int apply_merge(Batch& batch, const MergePlan& plan) {
         for (; to < plan.items.size() && plan.items[to].table == table; ++to) any |= plan.items[to].choice >= 0;
         if (!any) {
             from = to;
+            continue;
+        }
+        if (table == kGameText) {
+            std::set<QString> phrases;
+            for (; from < to; ++from) {
+                const MergeItem& item = plan.items[from];
+                if (item.choice < 0) continue;
+                const QVariant& text = item.options.at(static_cast<size_t>(item.choice)).value;
+                const QString phrase = item.key.front().second.toString();
+                batch.set_text(phrase, QString::fromStdString(item.column), text.isValid() ? (text.toString().isEmpty() ? QString("") : text.toString()) : QString());
+                changed += phrases.insert(phrase).second;
+            }
             continue;
         }
         // Where every row is, once for the table

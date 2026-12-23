@@ -13,10 +13,16 @@
 namespace cdclient_manager {
 
 class Batch;
+class LocaleFile;
+
+// MergeItem.table of the game text: the key is the phrase ID, the columns are languages, and every
+// change is an Edit; NULL is no text.
+inline constexpr const char* kGameText = "locale.xml";
 
 struct MergeSource {
     QString name;
     std::string path;  // SQLite
+    QString text = {}; // its locale.xml, or empty
 };
 
 struct MergeOption {
@@ -55,8 +61,10 @@ struct MergePlan {
     QStringList notes;  // what is not covered
 };
 
-// base: a path, or empty. Throws DbError.
-MergePlan plan_merge(DbManager& mine, const std::string& base, const std::vector<MergeSource>& sources, const NewNumbers& numbers = {});
+// base: a path, or empty. text: the open game text, if it is to be compared as well, and
+// base_text the locale.xml it was made from, or empty. Throws DbError.
+MergePlan plan_merge(DbManager& mine, const std::string& base, const std::vector<MergeSource>& sources, const NewNumbers& numbers = {},
+                     const LocaleFile* text = nullptr, const QString& base_text = {});
 
 // `given` and a number for each clash: the next one above that no database uses. The open
 // database, or else the first source, keeps its own.
