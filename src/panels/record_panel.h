@@ -16,6 +16,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QSplitter>
 #include <QTabWidget>
 #include <QTreeWidget>
 #include <QWidget>
@@ -96,7 +97,9 @@ private:
     QTreeWidget* tree_;
     SourcesView* sources_;
     ChainView* chain_;
-    PreviewView* preview_;
+    PreviewView* preview_;       // the tab
+    PreviewView* beside_form_;
+    QSplitter* form_page_;
     QPushButton *new_npc_, *duplicate_, *add_component_, *delete_;
 };
 

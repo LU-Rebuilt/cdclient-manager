@@ -19,4 +19,9 @@ std::vector<ItemSource> item_sources(DbManager& db, qlonglong lot);
 // The chance that one roll of each loot matrix gives the item, for those that can.
 std::map<qlonglong, double> matrices_with(DbManager& db, qlonglong lot);
 
+// "9.38 %", "under 0.01 %"
+QString chance_text(double chance);
+// The other way round: what one roll of a loot matrix gives, and how likely, the likeliest first.
+std::vector<std::pair<qlonglong, double>> contents_of(DbManager& db, qlonglong matrix);
+
 } // namespace cdclient_manager

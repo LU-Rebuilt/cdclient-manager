@@ -38,6 +38,41 @@ std::map<qlonglong, double> matrices_with(DbManager& db, qlonglong lot) {
     return none;
 }
 
+QString chance_text(double chance) {
+    const double percent = chance * 100;
+    return percent > 0 && percent < 0.01 ? "under 0.01 %" : QString::number(percent, 'f', percent < 10 ? 2 : 1) + " %";
+}
+
+std::vector<std::pair<qlonglong, double>> contents_of(DbManager& db, qlonglong matrix) {
+    struct Line { qlonglong table, rarities; double roll; int min, max; };
+    std::vector<Line> lines;
+    db.query("SELECT LootTableIndex, RarityTableIndex, percent, minToDrop, maxToDrop FROM LootMatrix WHERE LootMatrixIndex=? ORDER BY rowid;", [&](sqlite3_stmt* s) {
+        lines.push_back({sqlite3_column_int64(s, 0), sqlite3_column_int64(s, 1), sqlite3_column_double(s, 2), sqlite3_column_int(s, 3), sqlite3_column_int(s, 4)});
+    }, {matrix});
+    std::map<qlonglong, double> none;
+    for (const Line& l : lines) {
+        std::vector<std::pair<double, int>> steps;
+        db.query("SELECT randmax, rarity FROM RarityTable WHERE RarityTableIndex=?;",
+                 [&](sqlite3_stmt* s) { steps.push_back({sqlite3_column_double(s, 0), sqlite3_column_int(s, 1)}); }, {l.rarities});
+        std::vector<qlonglong> items;
+        std::vector<int> rarities;
+        db.query("SELECT t.itemid, i.rarity FROM LootTable t LEFT JOIN (SELECT c.id AS lot, x.rarity FROM ComponentsRegistry c"
+                 " JOIN ItemComponent x ON x.id=c.component_id WHERE c.component_type=11) i ON i.lot=t.itemid WHERE t.LootTableIndex=? ORDER BY t.rowid;",
+                 [&](sqlite3_stmt* s) {
+                     items.push_back(sqlite3_column_int64(s, 0));
+                     rarities.push_back(sqlite3_column_int(s, 1));
+                 }, {l.table});
+        const auto draws = draw_chances(rarities, steps);
+        std::map<qlonglong, double> per_draw;  // a table can name an item twice
+        for (size_t i = 0; i < items.size(); ++i) per_draw[items[i]] += draws[i];
+        for (const auto& [lot, chance] : per_draw) none.try_emplace(lot, 1.0).first->second *= 1 - drop_chance(l.roll, l.min, l.max, std::min(chance, 1.0));
+    }
+    std::vector<std::pair<qlonglong, double>> out;
+    for (const auto& [lot, chance] : none) out.push_back({lot, 1 - chance});
+    std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    return out;
+}
+
 std::vector<ItemSource> item_sources(DbManager& db, qlonglong lot) {
     std::vector<ItemSource> out;
     auto part = [](const std::function<void()>& read) {

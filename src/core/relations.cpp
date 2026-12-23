@@ -212,6 +212,22 @@ const ComponentType* component_type(int type) {
     return nullptr;
 }
 
+const char* faction_name(int faction) {
+    static const std::map<int, const char*> names = {
+        {-1, "none"}, {0, "Generic enemy"}, {1, "Player"}, {2, "Interactives"}, {3, "Friendly NPC"}, {4, "Enemy of players"}, {5, "Flowers"},
+        {6, "Smashable"}, {7, "Only the soap spray hits it"}, {8, "Nexus Tower imagination mission"}, {11, "Trap"}, {12, "Gnarled Forest infected chest"},
+        {13, "Dragon Hammer smashables"}, {14, "Ninjago staff smashables"}, {16, "Smashable for NPCs only"}, {20, "Activity 1"}, {21, "Activity 2"},
+        {22, "Activity 3"}, {23, "Activity 4"}, {24, "Trampoline"}, {25, "Collectible"}, {26, "Power-up"}, {27, "Vignette A"}, {28, "Vignette B"},
+        {29, "Pet dig treasure"}, {31, "Vignette"}, {36, "Spider rocket guy"}, {37, "Wall for the spider"}, {38, "Spider boss, invulnerable"},
+        {55, "Guards"}, {88, "Smashable by scripts"}, {99, "Player's pets"}, {100, "PvP team 1"}, {101, "PvP team 2"}, {106, "Turrets against smashables"},
+        {107, "Spider against the turret"}, {108, "Spider cave moving platform"}, {109, "Spider against the platform"}, {110, "Spider, vulnerable"},
+        {111, "Turret"}, {112, "Turret attacker"}, {113, "Cars"}, {114, "Wild skunk pet"}, {115, "Siren"}, {500, "Ninjago pads"},
+        {665, "Smashes itself"}, {777, "Turret of players"}, {888, "Explosion test"}, {99998, "Unit test"}, {99999, "Unit test"},
+    };
+    const auto it = names.find(faction);
+    return it == names.end() ? "" : it->second;
+}
+
 namespace {
 struct Source { const char *table, *key, *name, *phrase; };  // name: an SQL expression
 const Source* source(const std::string& table) {
@@ -229,7 +245,6 @@ const Source* source(const std::string& table) {
         {"Emotes", "id", "animationName", ""},
         {"mapShaders", "id", "label", ""},
         {"ControlSchemes", "control_scheme", "scheme_name", ""},
-        {"Factions", "faction", "factionListFriendly", ""},
         {"Preconditions", "id", "", "Preconditions_%1_FailureReason"},
         {"PropertyTemplate", "id", "spawnName", "PropertyTemplate_%1_name"},
         {"BuffDefinitions", "ID", "(SELECT group_concat(ParameterName, ', ') FROM BuffParameters WHERE BuffID=BuffDefinitions.ID)", ""},
@@ -244,6 +259,7 @@ const Source* source(const std::string& table) {
 } // namespace
 
 QString Names::name(const std::string& table, qlonglong key) {
+    if (table == "Factions") return faction_name(static_cast<int>(key));
     const Source* s = source(table);
     if (!s) return {};
     const QString text = *s->phrase ? phrase(QString(s->phrase).arg(key)) : QString();
@@ -275,6 +291,8 @@ std::map<qlonglong, QString> Names::all(const std::string& table, const std::str
     if (s && *s->phrase)
         for (auto& [k, text] : out)
             if (const QString p = phrase(QString(s->phrase).arg(k)); !p.isEmpty()) text = p;
+    if (table == "Factions")
+        for (auto& [k, text] : out) text = faction_name(static_cast<int>(k));
     return out;
 }
 
