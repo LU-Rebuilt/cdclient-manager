@@ -1,5 +1,5 @@
 #pragma once
-// form_panel.h — missions, items, item sets, activities and what can be smashed (enemies first of all) as forms: the fields people work with, grouped and named,
+// form_panel.h — missions, items, item sets, activities, properties and what can be smashed (enemies first of all) as forms: the fields people work with, grouped and named,
 // with lists of names instead of numbers. "All columns" beside it has everything else.
 
 #include "core/editor.h"
@@ -65,6 +65,7 @@ private:
     void build_enemy();
     void build_set();
     void build_activity();
+    void build_property();
     QWidget* best_items(const Place& matrix);
     std::vector<qlonglong> pieces() const;
     void share_note(QFormLayout* form, int64_t registry, int users);

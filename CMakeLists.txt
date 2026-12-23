@@ -97,6 +97,7 @@ add_executable(cdclient_manager
     src/panels/patch_log_panel.cpp              src/panels/patch_log_panel.h
     src/panels/picker.cpp                       src/panels/picker.h
     src/panels/form_panel.cpp                   src/panels/form_panel.h
+    src/panels/outline_view.cpp                 src/panels/outline_view.h
     src/panels/record_panel.cpp                 src/panels/record_panel.h
     src/panels/review_panel.cpp                 src/panels/review_panel.h
     src/panels/schema_diagram_panel.cpp         src/panels/schema_diagram_panel.h
@@ -189,6 +190,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
         src/panels/picker.cpp
         src/panels/form_panel.cpp                   src/panels/form_panel.h
+    src/panels/outline_view.cpp                 src/panels/outline_view.h
         src/panels/record_panel.cpp                 src/panels/record_panel.h
         src/panels/review_panel.cpp                 src/panels/review_panel.h
         src/loot/loot_panel.cpp                     src/loot/loot_panel.h

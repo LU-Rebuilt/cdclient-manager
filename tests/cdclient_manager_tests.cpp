@@ -11,6 +11,7 @@
 #include "lists.h"
 #include "mission_graph.h"
 #include "panels/lists_panel.h"
+#include "panels/outline_view.h"
 #include "panels/record_panel.h"
 #include "panels/review_panel.h"
 #include "panels/table_view_panel.h"
@@ -839,6 +840,49 @@ static void test_activity(const char* path) {
     CHECK(compare(db, original).empty());
 }
 
+static void test_outline() {
+    const Outline square = read_outline("0 5 0 10 5 0  10 6 10 0 5 10 ");
+    CHECK(square.whole && square.corners.size() == 4 && square.area() == 100 && square.heights[2] == 6);
+    CHECK(!read_outline("1 2 3 4").whole && read_outline("1 2 3 4").corners.size() == 1);
+    CHECK(!read_outline("1 x 3").whole && read_outline("").whole && read_outline("").corners.isEmpty());
+}
+
+static void test_property(const char* path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("property.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    FormPanel form(editor, names);
+    std::vector<qlonglong> all;
+    db.query("SELECT id FROM PropertyTemplate;", [&](sqlite3_stmt* s) { all.push_back(sqlite3_column_int64(s, 0)); });
+    int broken = 0;
+    for (qlonglong id : all) {
+        CHECK(form.can_show("PropertyTemplate", id));
+        form.show_record("PropertyTemplate", id);
+        broken += !form.findChild<OutlineView*>()->outline().whole;
+    }
+    std::printf("  %zu properties, %d with a broken outline\n", all.size(), broken);
+    CHECK(all.size() > 70 && undo.count() == 0 && compare(db, original).empty());
+    form.show_record("PropertyTemplate", 25189);  // Nimbus Isle, a rectangle
+    const Outline& isle = form.findChild<OutlineView*>()->outline();
+    CHECK(isle.corners.size() == 4 && std::abs(isle.area() - 138.4 * 126.6) < 1);
+    auto* ways = form.findChild<QTreeWidget*>();
+    CHECK(ways && ways->topLevelItemCount() == 2);
+
+    RecordPanel panel(editor, names);
+    panel.reload();
+    panel.show_record("PropertyTemplate", 25189);
+    CHECK(panel.current() == 25189 && panel.duplicate(panel.free_key(), false));
+    undo.undo();
+    CHECK(compare(db, original).empty());
+}
+
 static void test_lists(const char* path) {
     DbManager db;
     db.open(path, false);
@@ -901,6 +945,7 @@ int main(int argc, char** argv) {
     test_relations();
     test_chances();
     test_missions();
+    test_outline();
     test_client_files();
     if (argc > 1) {
         test_real(argv[1]);
@@ -910,6 +955,7 @@ int main(int argc, char** argv) {
         test_enemy(argv[1]);
         test_item_set(argv[1]);
         test_activity(argv[1]);
+        test_property(argv[1]);
         test_lists(argv[1]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
     }

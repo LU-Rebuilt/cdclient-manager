@@ -40,6 +40,7 @@ const std::vector<RecordPanel::Kind>& RecordPanel::kinds() {
          {{"RebuildComponent", "activityID", ""}}},
         {"Zones", "ZoneTable", "zoneID", {{"ZoneSummary", "zoneID", "_uniqueID"}, {"ZoneLoadingTips", "zoneid", "id"}},
          {{"PropertyTemplate", "mapID", ""}, {"Activities", "instanceMapID", ""}, {"PropertyEntranceComponent", "mapID", ""}}},
+        {"Properties", "PropertyTemplate", "id", {}, {}},
         {"Item sets", "ItemSets", "setID", {}, {}},
         {"Buffs", "BuffDefinitions", "ID", {{"BuffParameters", "BuffID", ""}}, {}},
         {"Effects", "BehaviorEffect", "effectID", {}, {{"BehaviorTemplate", "effectID", ""}}},

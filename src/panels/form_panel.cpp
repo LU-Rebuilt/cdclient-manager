@@ -1,4 +1,5 @@
 #include "form_panel.h"
+#include "outline_view.h"
 #include "picker.h"
 #include "core/item_sources.h"
 
@@ -94,6 +95,7 @@ bool FormPanel::can_show(const std::string& kind_table, qlonglong key) const {
     if (!db_.is_open() || key < 0) return false;
     if (kind_table == "Missions") return rowid_of("Missions", "id", key).has_value();
     if (kind_table == "ItemSets") return rowid_of("ItemSets", "setID", key).has_value();
+    if (kind_table == "PropertyTemplate") return rowid_of("PropertyTemplate", "id", key).has_value();
     if (kind_table == "Activities") return rowid_of("Activities", "ActivityID", key).has_value();
     if (kind_table != "Objects" || !rowid_of("Objects", "id", key)) return false;
     const Component item = component_of(db_, key, 11), smash = component_of(db_, key, 7);
@@ -132,6 +134,9 @@ std::string FormPanel::layout_of_rows() const {
         }, {key_});
         db_.query("SELECT r.id FROM MissionNPCComponent n JOIN ComponentsRegistry r ON r.component_id=n.id AND r.component_type=73 WHERE n.missionID=?;",
                   [&](sqlite3_stmt* s) { out += "n" + std::to_string(sqlite3_column_int(s, 0)); }, {key_});
+    } else if (kind_ == "PropertyTemplate") {
+        list("PropertyTemplate", "id", key_);
+        out += "z" + db_.first("SELECT mapID FROM PropertyTemplate WHERE id=? LIMIT 1;", {key_}).toString().toStdString();
     } else if (kind_ == "Activities") {
         list("Activities", "ActivityID", key_);
         list("ActivityText", "activityID", key_);
@@ -163,6 +168,7 @@ void FormPanel::build() {
     if (kind_ == "Missions") build_mission();
     else if (kind_ == "ItemSets") build_set();
     else if (kind_ == "Activities") build_activity();
+    else if (kind_ == "PropertyTemplate") build_property();
     else if (const Component item = component_of(db_, key_, 11); item.id > 0 && rowid_of("ItemComponent", "id", item.id)) build_item();
     else build_enemy();
     static_cast<QVBoxLayout*>(page_->layout())->addStretch();
@@ -201,7 +207,10 @@ QWidget* FormPanel::line(const Place& p, const QString& tip) {
     edit->setToolTip(tip);
     auto refresh = [=, this] {
         const QVariant v = stored(p);
-        if (edit->text() != DbManager::display(v)) edit->setText(DbManager::display(v));
+        if (edit->text() != DbManager::display(v)) {
+            edit->setText(DbManager::display(v));
+            edit->setCursorPosition(0);  // a long one from its start
+        }
         edit->setPlaceholderText(v.isValid() ? "" : "not set");
     };
     refresh();
@@ -1105,6 +1114,7 @@ void FormPanel::build_activity() {
     tree->setFixedHeight(130);
     tree->header()->setStretchLastSection(false);
     tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) { emit open_record("Objects", item->data(2, Qt::DisplayRole).toLongLong()); });
     auto use = [&](qlonglong object, const QString& as) {
         auto* item = new QTreeWidgetItem(tree, {names_.name("Objects", object), as});
@@ -1156,6 +1166,105 @@ bool FormPanel::add_reward() {
             b.insert("ActivityRewards", {{"objectTemplate", activity}, {"ActivityRewardIndex", index}, {"activityRating", 1}, {"ChallengeRating", 1}});
         }
     });
+}
+
+// ---- properties -------------------------------------------------------------
+
+void FormPanel::build_property() {
+    const auto row = rowid_of("PropertyTemplate", "id", key_);
+    if (!row) return;
+    auto at = [&](const char* column) { return Place{"PropertyTemplate", *row, column}; };
+    const qlonglong zone = stored(at("mapID")).toLongLong();
+
+    auto* form = group("Property");
+    add(form, "Name", text(phrase_kind("PropertyTemplate", "name"), key_));
+    add(form, "Description", text(phrase_kind("PropertyTemplate", "description"), key_));
+    add(form, "Its zone", reference(at("mapID"), "ZoneTable", "zoneID"));
+    add(form, "Sold in", reference(at("vendorMapID"), "ZoneTable", "zoneID"));
+    add(form, "Name of its path", suggestions(at("spawnName")));
+    add(form, "Kind", choice(at("type"), {{0, "Property"}, {1, "Prize"}, {2, "LUP"}, {3, "Headspace"}}));
+    add(form, "How many of one player", line(at("cloneLimit"), "PropertyTemplate.cloneLimit"));
+    add(form, "Only with feature", suggestions(at("gate_version")));
+    if (const int others = db_.first("SELECT COUNT(*)-1 FROM PropertyTemplate WHERE mapID=?;", {zone}).toInt(); others > 0) {
+        auto* note = new QLabel(QString("%1 other properties are in the same zone.").arg(others));
+        note->setStyleSheet("color: gray;");
+        form->addRow("", note);
+    }
+
+    form = group("Rent");
+    add(form, "Price in coins", line(at("minimumPrice"), "0: free"));
+    add(form, "For", row_of({line(at("rentDuration")), choice(at("durationType"), {{0, "forever"}, {6, "months"}})}));
+    auto* months = new QLabel("Other numbers have a unit we do not know. The game's panels show every rent in months.");
+    months->setStyleSheet("color: gray;");
+    months->setWordWrap(true);
+    form->addRow("", months);
+    // The client's own list, with the titles of its property plaque
+    Choices needs{{0, "nothing"}};
+    static const std::pair<qlonglong, const char*> titles[] = {{268, "Builder"}, {270, "Craftsman"}, {271, "Senior Builder"}, {272, "Journeyman"}, {273, "Master Builder"},
+                                                               {274, "Architect"}, {275, "Senior Architect"}, {276, "Master Architect"}, {278, "Visionary"}, {279, "Exemplar"}};
+    int number = 0;
+    for (const auto& [mission, title] : titles)
+        needs.emplace_back(++number, QString("%1 (achievement %2%3)").arg(title).arg(mission).arg(rowid_of("Missions", "id", mission) ? "" : ", not in this database"));
+    add(form, "Needs", choice(at("achievementRequired"), needs));
+    add(form, "Reputation per minute", line(at("reputationPerMinute")));
+
+    form = group("Building area");
+    add(form, "Area", choice(at("sizecode"), {{0, "Within the outline"}, {1, "The whole zone"}, {2, "Within the outline (rectangle)"}}));
+    add(form, "Height", line(at("maxBuildHeight"), "From the lowest corner of the outline for models, from the highest one for building with bricks"));
+    auto* map = new OutlineView;
+    auto* size = new QLabel;
+    size->setStyleSheet("color: gray;");
+    size->setWordWrap(true);
+    auto refresh = [=, this] {
+        map->show_path(stored({"PropertyTemplate", *row, "path"}).toString());
+        const Outline& o = map->outline();
+        QStringList out;
+        if (o.corners.size() >= 3) {
+            const auto [low, high] = std::minmax_element(o.heights.begin(), o.heights.end());
+            out << QString("%1 square units").arg(qRound(o.area())) << (*high - *low < 0.05 ? QString("ground at %1").arg(*low) : QString("ground from %1 to %2").arg(*low).arg(*high));
+            // Never below the highest corner; 0 or less adds nothing
+            const double up = std::max(stored({"PropertyTemplate", *row, "maxBuildHeight"}).toDouble(), 0.0);
+            out << QString("models up to %1").arg(std::max(*low + up, *high));
+        }
+        if (!o.whole) out << "the path is not three numbers for every corner";
+        size->setText(out.join(", "));
+        size->setVisible(!out.isEmpty());
+        map->setVisible(!o.corners.isEmpty());
+    };
+    refresh();
+    refresh_.push_back(refresh);
+    form->addRow(map);
+    form->addRow(size);
+    add(form, "Path", line(at("path"), "x y z of every corner"));
+
+    form = group("In the zone that sells it");
+    add(form, "Place", row_of({new QLabel("x"), line(at("zoneX")), new QLabel("y"), line(at("zoneY")), new QLabel("z"), line(at("zoneZ"))}));
+
+    form = group("Ways in");
+    auto* tree = new QTreeWidget;
+    tree->setHeaderLabels({"Object", "As", "Number"});
+    tree->setRootIsDecorated(false);
+    tree->setFixedHeight(110);
+    tree->header()->setStretchLastSection(false);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) { emit open_record("Objects", item->data(2, Qt::DisplayRole).toLongLong()); });
+    auto way = [&](const char* sql, const QString& as) {
+        db_.query(sql, [&](sqlite3_stmt* s) {
+            const qlonglong object = sqlite3_column_int64(s, 0);
+            auto* item = new QTreeWidgetItem(tree, {names_.name("Objects", object), as});
+            item->setData(2, Qt::DisplayRole, object);
+        }, {zone});
+    };
+    way("SELECT c.id FROM ComponentsRegistry c JOIN PropertyEntranceComponent e ON e.id=c.component_id WHERE c.component_type=43 AND e.mapID=? ORDER BY c.id;", "Property entrance");
+    way("SELECT c.id FROM ComponentsRegistry c JOIN RocketLaunchpadControlComponent r ON r.id=c.component_id WHERE c.component_type=67 AND r.targetZone=?"
+        " AND c.id NOT IN (SELECT id FROM ComponentsRegistry WHERE component_type=43) ORDER BY c.id;", "Launch pad");
+    if (tree->topLevelItemCount()) {
+        form->addRow(tree);
+    } else {
+        delete tree;
+        form->addRow(new QLabel("No entrance and no launch pad leads to its zone."));
+    }
 }
 
 } // namespace cdclient_manager
