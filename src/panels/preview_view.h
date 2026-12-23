@@ -40,6 +40,8 @@ private:
     QString model_;    // the .nif shown
     std::optional<MinifigLook> look_;  // on it
     int shader_ = 0;
+    std::optional<QColor> color_;  // of an item
+    std::optional<std::pair<int, std::optional<QColor>>> painted_;  // what the model shown has
     std::vector<nif_viewer::ModelAnimation> list_;
     nif_viewer::AnimationFinder finder_;
 

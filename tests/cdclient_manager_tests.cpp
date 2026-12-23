@@ -10,6 +10,7 @@
 #include "item_sources.h"
 #include "lists.h"
 #include "mission_graph.h"
+#include "panels/levels_panel.h"
 #include "panels/lists_panel.h"
 #include "panels/outline_view.h"
 #include "panels/record_panel.h"
@@ -661,6 +662,7 @@ static void test_minifig(const char* path, const QString& res) {
     for (const QPoint skin : {QPoint(5, 5), QPoint(300, 60)}) CHECK(near(t.pixelColor(skin), brick_color(db, 2)));  // head, hand
     QImage other = minifig_texture(db, res, [&] { MinifigLook l = look; l.mouth = 5; return l; }());
     CHECK(other != t && other.copy(0, 128, 512, 384) == t.copy(0, 128, 512, 384));  // only the face
+    CHECK(item_color(db, 16277) == brick_color(db, 0) && !item_color(db, 1727));  // Hood of Flames; the jetpack has none
     // A worn shirt goes over the look's own
     look.wears = {4330};  // Reddish Brown Shirt 10
     t = minifig_texture(db, res, look);
@@ -883,6 +885,74 @@ static void test_property(const char* path) {
     CHECK(compare(db, original).empty());
 }
 
+static void test_levels(const char* path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("levels.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    QStringList errors;
+    QObject::connect(&editor, &Editor::failed, [&](const QString& m) { errors << m; });
+    Names names(db);
+    LevelsPanel panel(editor, names);
+    panel.reload();
+    const auto before = read_levels(db);
+    CHECK(before.size() > 40 && before[1].number == 2 && before[1].step == before[1].score - before[0].score);
+    CHECK(panel.table()->rowCount() == static_cast<int>(before.size()) && undo.count() == 0);
+
+    // Twice as long from level 11 on: ten and below keep theirs
+    CHECK(panel.scale(11, 2));
+    auto after = read_levels(db);
+    for (size_t i = 0; i < before.size(); ++i) CHECK(after[i].step == before[i].step * (before[i].number < 11 ? 1 : 2));
+    undo.undo();
+    panel.reload();
+    CHECK(panel.scale(2, 1000) && errors.isEmpty());
+    panel.reload();
+    after = read_levels(db);
+    CHECK(!panel.scale(2, 1000) && errors.size() == 1 && read_levels(db)[20].score == after[20].score);  // too much: nothing is written
+    undo.undo();
+    CHECK(compare(db, original).empty());
+
+    // A step takes the later levels with it; a whole score does not.
+    panel.reload();
+    panel.table()->item(4, 2)->setText(QString::number(before[4].step + 10));
+    after = read_levels(db);
+    CHECK(after[3].score == before[3].score && after[4].score == before[4].score + 10 && after.back().score == before.back().score + 10);
+    undo.undo();
+    panel.reload();
+    panel.table()->item(4, 1)->setText(QString::number(before[4].score + 10));
+    after = read_levels(db);
+    CHECK(after[4].score == before[4].score + 10 && after[5].score == before[5].score);
+    CHECK(panel.add_level() && read_levels(db).size() == before.size() + 1);
+    while (undo.canUndo()) undo.undo();
+    CHECK(compare(db, original).empty());
+
+    CHECK(reward_text(db, names, 4, 10, 1) == "10 more places in the backpack" && reward_text(db, names, 9, 525, 1) == "runs at 105 % speed");
+    LevelChart& chart = *panel.chart();
+    chart.resize(800, 300);
+    chart.show_levels(before, {});
+    CHECK(chart.level_at({76, 100}) == 1 && chart.level_at({784, 100}) == before.back().number && chart.level_at({10, 100}) == 0);
+
+    // Racing: a part says what its points do, a car how it drives.
+    FormPanel form(editor, names);
+    const qlonglong part = one(db, "SELECT c.id FROM ComponentsRegistry c JOIN RacingModuleComponent r ON r.id=c.component_id WHERE c.component_type=63 AND r.acceleration>0 LIMIT 1").toLongLong();
+    form.show_record("Objects", part);
+    bool says = false;
+    for (auto* l : form.findChildren<QLabel*>()) says |= l->text() == "each point: fEngineTorque +600";
+    CHECK(part > 0 && says);
+    CHECK(form.can_show("Objects", 8092));  // Custom Racing Car
+    form.show_record("Objects", 8092);
+    says = false;
+    for (auto* l : form.findChildren<QLabel*>()) says |= l->text() == "Top speed";
+    CHECK(says);
+    while (undo.canUndo()) undo.undo();
+    CHECK(compare(db, original).empty());
+}
+
 static void test_lists(const char* path) {
     DbManager db;
     db.open(path, false);
@@ -956,6 +1026,7 @@ int main(int argc, char** argv) {
         test_item_set(argv[1]);
         test_activity(argv[1]);
         test_property(argv[1]);
+        test_levels(argv[1]);
         test_lists(argv[1]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
     }

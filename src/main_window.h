@@ -5,6 +5,7 @@
 #include "core/relations.h"
 #include "panels/record_panel.h"
 #include "panels/review_panel.h"
+#include "panels/levels_panel.h"
 #include "panels/lists_panel.h"
 #include "panels/table_view_panel.h"
 #include "panels/patch_log_panel.h"
@@ -58,6 +59,7 @@ private:
     TableViewPanel*      table_panel_;
     RecordPanel*         record_panel_;
     ListsPanel*          lists_panel_;
+    LevelsPanel*         levels_panel_;
     ReviewPanel*         review_panel_;
     PatchLogPanel*       patch_panel_;
     SchemaDiagramPanel*  diagram_panel_;

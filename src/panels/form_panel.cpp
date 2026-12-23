@@ -99,7 +99,10 @@ bool FormPanel::can_show(const std::string& kind_table, qlonglong key) const {
     if (kind_table == "Activities") return rowid_of("Activities", "ActivityID", key).has_value();
     if (kind_table != "Objects" || !rowid_of("Objects", "id", key)) return false;
     const Component item = component_of(db_, key, 11), smash = component_of(db_, key, 7);
-    return (item.id > 0 && rowid_of("ItemComponent", "id", item.id)) || (smash.id > 0 && rowid_of("DestructibleComponent", "id", smash.id));
+    if ((item.id > 0 && rowid_of("ItemComponent", "id", item.id)) || (smash.id > 0 && rowid_of("DestructibleComponent", "id", smash.id))) return true;
+    for (int type : {30, 46})
+        if (const Component car = component_of(db_, key, type); car.id > 0 && rowid_of("VehiclePhysics", "id", car.id)) return true;
+    return false;
 }
 
 void FormPanel::show_record(const std::string& kind_table, qlonglong key) {
@@ -151,7 +154,7 @@ std::string FormPanel::layout_of_rows() const {
             if (skills > 0) list("ItemSetSkills", "SkillSetID", skills);
         }
     } else {
-        for (int type : {2, 7, 11, 31, 60}) {
+        for (int type : {2, 7, 11, 30, 31, 46, 60, 63}) {
             const Component c = component_of(db_, key_, type);
             out += "|c" + std::to_string(c.id) + "u" + std::to_string(c.users);
         }
@@ -633,6 +636,9 @@ void FormPanel::build_item() {
         if (const auto skill = pick(this, names_, "SkillBehavior", "skillID")) add_skill(*skill);
     }));
 
+    if (const Component part = component_of(db_, key_, 63); part.id > 0) build_car_part(part.registry, part.id, part.users);
+    build_vehicle();
+
     // ItemSets.itemIDs is a text: "7356, 7370, 7382"
     QStringList sets;
     db_.query("SELECT setID, itemIDs FROM ItemSets;", [&](sqlite3_stmt* s) {
@@ -660,7 +666,14 @@ void FormPanel::build_enemy() {
     const auto object = rowid_of("Objects", "id", key_);
     const Component smash = component_of(db_, key_, 7), fight = component_of(db_, key_, 60), move = component_of(db_, key_, 31);
     const auto row = rowid_of("DestructibleComponent", "id", smash.id);
-    if (!object || !row) return;
+    if (!object) return;
+    if (!row) {  // only a vehicle
+        auto* form = group("Object");
+        add(form, "Name", text(phrase_kind("Objects", "name"), key_));
+        add(form, "Name in the database", line({"Objects", *object, "name"}));
+        build_vehicle();
+        return;
+    }
     auto at = [&](const char* column) { return Place{"DestructibleComponent", *row, column}; };
     auto pair = [&](const QString& a, QWidget* x, const QString& b, QWidget* y) { return row_of({new QLabel(a), x, new QLabel(b), y}); };
 
@@ -681,6 +694,7 @@ void FormPanel::build_enemy() {
     add(form, "", row_of({flag(at("isSmashable"), "Can be smashed"), flag(at("isnpc"), "Is an NPC")}));
     add(form, "Order as a target", line(at("attack_priority"), "For skills that choose by it: the lowest number first. Most have 1"));
 
+    build_vehicle();
     const auto ai = fight.id > 0 ? rowid_of("BaseCombatAIComponent", "id", fight.id) : std::nullopt;
     if (ai) {
         auto ai_at = [&](const char* column) { return Place{"BaseCombatAIComponent", *ai, column}; };
@@ -1265,6 +1279,55 @@ void FormPanel::build_property() {
         delete tree;
         form->addRow(new QLabel("No entrance and no launch pad leads to its zone."));
     }
+}
+
+// ---- racing -----------------------------------------------------------------
+
+// VehicleStatMap: what one point on a car part adds to the car, "600 fEngineTorque"
+static QString one_point(DbManager& db, const QString& stat) {
+    QStringList out;
+    if (db.has_table("VehicleStatMap"))
+        db.query("SELECT HavokStat, HavokChangePerModuleStat FROM VehicleStatMap WHERE ModuleStat=? ORDER BY rowid;", [&](sqlite3_stmt* s) {
+            const double by = sqlite3_column_double(s, 1);
+            out << QString("%1 %2%3").arg(db.text(s, 0), by > 0 ? "+" : "", QString::number(by, 'g', 4));
+        }, {stat});
+    return out.join(", ");
+}
+
+void FormPanel::build_car_part(int64_t registry, qlonglong id, int users) {
+    const auto row = rowid_of("RacingModuleComponent", "id", id);
+    if (!row) return;
+    auto* form = group("Car part");
+    share_note(form, registry, users);
+    for (const auto& [column, stat, label] : {std::tuple("topSpeed", "TopSpeed", "Top speed"), {"acceleration", "Acceleration", "Acceleration"}, {"handling", "Handling", "Handling"},
+                                              {"stability", "Stability", "Stability"}, {"imagination", "Imagination", "Imagination"}}) {
+        auto* value = line({"RacingModuleComponent", *row, column});
+        value->setFixedWidth(70);
+        auto* does = new QLabel("each point: " + one_point(db_, stat));
+        does->setWordWrap(true);
+        does->setStyleSheet("color: gray;");
+        auto* one = row_of({value, does});
+        static_cast<QHBoxLayout*>(one->layout())->setStretch(1, 1);
+        add(form, label, one);
+    }
+}
+
+void FormPanel::build_vehicle() {
+    Component car = component_of(db_, key_, 30);
+    if (car.id <= 0) car = component_of(db_, key_, 46);
+    const auto row = car.id > 0 ? rowid_of("VehiclePhysics", "id", car.id) : std::nullopt;
+    if (!row) return;
+    auto at = [&](const char* column) { return Place{"VehiclePhysics", *row, column}; };
+    auto pair = [&](const QString& a, QWidget* x, const QString& b, QWidget* y) { return row_of({new QLabel(a), x, new QLabel(b), y}); };
+    auto* form = group("How it drives");
+    share_note(form, car.registry, car.users);
+    form->addRow(new QLabel("Before its parts are added; the rest is under All columns."));
+    add(form, "Top speed", line(at("fMaxSpeed")));
+    add(form, "Engine", pair("torque", line(at("fEngineTorque")), "mass", line(at("fMass"))));
+    add(form, "Steering", pair("most, in degrees", line(at("fSteeringMaxAngle")), "how fast it turns", line(at("fInputTurnSpeed"))));
+    add(form, "Boost", pair("speed x", line(at("fBoostTopSpeed")), "imagination a second", line(at("fBoostCostPerSecond"))));
+    add(form, "Imagination tank", line(at("fImaginationTankSize")));
+    add(form, "Wrecks", pair("from speed", line(at("fWreckSpeedBase")), "and angle", line(at("fWreckMinAngle"))));
 }
 
 } // namespace cdclient_manager

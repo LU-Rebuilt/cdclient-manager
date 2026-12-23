@@ -102,6 +102,7 @@ add_executable(cdclient_manager
     src/panels/review_panel.cpp                 src/panels/review_panel.h
     src/panels/schema_diagram_panel.cpp         src/panels/schema_diagram_panel.h
     src/panels/lists_panel.cpp                  src/panels/lists_panel.h
+    src/panels/levels_panel.cpp                 src/panels/levels_panel.h
     src/panels/sources_view.cpp                 src/panels/sources_view.h
     src/panels/chain_view.cpp                   src/panels/chain_view.h
     src/panels/npc_dialog.cpp                   src/panels/npc_dialog.h
@@ -187,6 +188,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/panels/sources_view.cpp                 src/panels/sources_view.h
         src/panels/chain_view.cpp                   src/panels/chain_view.h
         src/panels/lists_panel.cpp                  src/panels/lists_panel.h
+    src/panels/levels_panel.cpp                 src/panels/levels_panel.h
         src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
         src/panels/picker.cpp
         src/panels/form_panel.cpp                   src/panels/form_panel.h

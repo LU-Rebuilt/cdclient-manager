@@ -7,7 +7,9 @@
 
 #include "db_manager.h"
 
+#include <QColor>
 #include <QImage>
+#include <optional>
 
 namespace nif_viewer { class NifGLWidget; }
 
@@ -25,6 +27,8 @@ struct MinifigLook {
 bool copy_looks(DbManager& db, qlonglong object, MinifigLook& look);
 
 QColor brick_color(DbManager& db, int id);
+// ItemComponent.color1 of an item, if it has one.
+std::optional<QColor> item_color(DbManager& db, qlonglong item);
 // 512 x 512, for the body's texture coordinates. Worn shirts and trousers go over the look's own.
 QImage minifig_texture(DbManager& db, const QString& res, const MinifigLook& look);
 

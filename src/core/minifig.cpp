@@ -111,6 +111,12 @@ QColor brick_color(DbManager& db, int id) {
     return out;
 }
 
+std::optional<QColor> item_color(DbManager& db, qlonglong item) {
+    const auto items = items_of(db, {item});
+    if (items.empty() || !items[0].color.isValid()) return {};
+    return brick_color(db, items[0].color.toInt());
+}
+
 QImage minifig_texture(DbManager& db, const QString& res, const MinifigLook& look) {
     MinifigLook now = look;
     int leg_print = -1;

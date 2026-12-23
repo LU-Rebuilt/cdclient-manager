@@ -66,6 +66,8 @@ private:
     void build_set();
     void build_activity();
     void build_property();
+    void build_car_part(int64_t registry, qlonglong id, int users);
+    void build_vehicle();
     QWidget* best_items(const Place& matrix);
     std::vector<qlonglong> pieces() const;
     void share_note(QFormLayout* form, int64_t registry, int users);

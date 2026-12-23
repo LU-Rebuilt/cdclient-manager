@@ -57,6 +57,7 @@ void PreviewView::show_object(qlonglong object) {
     QString asset, icon;
     bool renders = false;
     shader_ = 0;
+    color_ = object >= 0 && db_.is_open() ? item_color(db_, object) : std::nullopt;
     if (object >= 0 && db_.is_open())
         try {
             db_.query("SELECT r.render_asset, COALESCE(NULLIF(r.icon_asset,''), (SELECT IconPath FROM Icons WHERE IconID=r.IconID LIMIT 1)), r.shader_id"
@@ -92,6 +93,7 @@ void PreviewView::show_object(qlonglong object) {
 void PreviewView::show_minifig(const MinifigLook& look) {
     icon_->hide();
     shader_ = 14;  // that of nearly all NPCs
+    color_.reset();
     const QString res = res_folder(db_.path());
     message_->setText(res.isEmpty() ? "Choose the client's res folder to see the NPC." : "");
     show_model(client_file(res, "mesh/minifig/mf_main_nolod.nif"), &look);
@@ -99,7 +101,7 @@ void PreviewView::show_minifig(const MinifigLook& look) {
 
 void PreviewView::show_model(const QString& file, const MinifigLook* look) {
     const bool same = !file.isEmpty() && file == file_ && !model_.isEmpty();
-    if (same && (look ? look_ == *look : !look_)) return;  // after an edit elsewhere: keep the view as it is
+    if (same && painted_ == std::pair(shader_, color_) && (look ? look_ == *look : !look_)) return;  // after an edit elsewhere: keep the view as it is
     file_ = file;
     look_ = look ? std::optional(*look) : std::nullopt;
     playing_->setChecked(false);
@@ -121,7 +123,8 @@ void PreviewView::show_model(const QString& file, const MinifigLook* look) {
                 gl_->setMinimumHeight(200);
                 layout_->insertWidget(1, gl_, 100);
             }
-            gl_->setShader(shader_);
+            gl_->setShader(shader_, color_);
+            painted_ = {shader_, color_};
             if (!gl_->loadNif(nif_viewer::bytesOf(nif), nif)) throw std::runtime_error("it cannot be read");
             model_ = nif;
             if (look)
