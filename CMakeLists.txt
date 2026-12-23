@@ -91,6 +91,7 @@ add_executable(cdclient_manager
     src/core/npc.cpp                            src/core/npc.h
     src/core/minifig.cpp                        src/core/minifig.h
     src/core/item_sources.cpp                   src/core/item_sources.h
+    src/core/loot_run.cpp                       src/core/loot_run.h
     src/core/mission_graph.cpp                  src/core/mission_graph.h
     # Panels: top-level tab widgets
     src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
@@ -118,6 +119,7 @@ add_executable(cdclient_manager
     src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
     src/loot/object_loot_panel.cpp              src/loot/object_loot_panel.h
     src/loot/loot_manager_panel.cpp             src/loot/loot_manager_panel.h
+    src/loot/simulator_panel.cpp                src/loot/simulator_panel.h
     # Skill editor
     src/skill_editor/skill_editor_panel.cpp     src/skill_editor/skill_editor_panel.h
     ${SKILL_EDITOR}/main_window.cpp            ${SKILL_EDITOR}/main_window.h
@@ -184,6 +186,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/minifig.cpp
         src/panels/npc_dialog.cpp                   src/panels/npc_dialog.h
         src/core/item_sources.cpp
+        src/core/loot_run.cpp
         src/core/mission_graph.cpp
         src/panels/sources_view.cpp                 src/panels/sources_view.h
         src/panels/chain_view.cpp                   src/panels/chain_view.h
@@ -198,6 +201,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/loot/loot_panel.cpp                     src/loot/loot_panel.h
         src/loot/object_loot_panel.cpp              src/loot/object_loot_panel.h
         src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
+        src/loot/simulator_panel.cpp                src/loot/simulator_panel.h
     )
     target_include_directories(cdclient_manager_tests PRIVATE src src/core ${NIF_VIEWER} ${GFX_EDITOR})
     target_link_libraries(cdclient_manager_tests PRIVATE gl_viewport lu_assets Qt6::Widgets Qt6::OpenGL SQLite::SQLite3)

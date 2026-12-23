@@ -21,6 +21,14 @@ std::map<qlonglong, double> matrices_with(DbManager& db, qlonglong lot);
 
 // "9.38 %", "under 0.01 %"
 QString chance_text(double chance);
+// One line of a loot matrix, with the chance of every item of its table in one draw.
+struct LootLine {
+    double roll = 0;  // whether the line comes at all
+    int min = 0, max = 0;  // draws
+    std::vector<std::pair<qlonglong, double>> per_draw;
+};
+std::vector<LootLine> loot_lines(DbManager& db, qlonglong matrix);
+
 // The other way round: what one roll of a loot matrix gives, and how likely, the likeliest first.
 std::vector<std::pair<qlonglong, double>> contents_of(DbManager& db, qlonglong matrix);
 

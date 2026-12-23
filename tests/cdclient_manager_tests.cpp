@@ -19,6 +19,7 @@
 
 #include "loot/loot_panel.h"
 #include "loot/object_loot_panel.h"
+#include "loot/simulator_panel.h"
 #include "loot/vendor_panel.h"
 
 #include <QApplication>
@@ -958,6 +959,41 @@ static void test_levels(const char* path) {
     CHECK(compare(db, original).empty());
 }
 
+static void test_loot_run(const char* path) {
+    CHECK(tries_for(0.5) == 4 && tries_for(1) == 1 && tries_for(0) == 0 && tries_for(0.1, 0.1) == 1);
+    DbManager db;
+    db.open(path, false);
+    Names names(db);
+    // What comes out has to fit the computed chances, for every loot matrix of ten different ones.
+    std::vector<qlonglong> matrices;
+    db.query("SELECT LootMatrixIndex FROM (SELECT DISTINCT LootMatrixIndex FROM LootMatrix) WHERE LootMatrixIndex % 67 = 1;", [&](sqlite3_stmt* s) { matrices.push_back(sqlite3_column_int64(s, 0)); });
+    CHECK(matrices.size() > 5);
+    int far = 0, all = 0;
+    for (qlonglong m : matrices) {
+        const LootRun r = run_loot(db, m, 0, 1, 20000, 7);
+        for (const LootRun::Item& i : r.items) {
+            const double wide = std::sqrt(std::max(i.expected * (1 - i.expected), 1e-12) / r.runs);
+            ++all;
+            far += std::abs(static_cast<double>(i.times) / r.runs - i.expected) > 5 * wide + 1e-4;
+        }
+    }
+    std::printf("  %d items of %zu loot matrices, %d off\n", all, matrices.size(), far);
+    CHECK(all > 100 && far == 0);
+    // The same seed, the same run; coins stay in their range.
+    const qlonglong matrix = 620;  // Kinga Hurl
+    const LootRun a = run_loot(db, matrix, 3, 4, 5000, 1), b = run_loot(db, matrix, 3, 4, 5000, 1);
+    CHECK(a.pieces == b.pieces && a.coins == b.coins && a.empty == 0 && a.items[0].times == 5000);
+    const int low = one(db, "SELECT minvalue FROM CurrencyTable WHERE currencyIndex=3 AND npcminlevel=4").toInt(), high = one(db, "SELECT maxvalue FROM CurrencyTable WHERE currencyIndex=3 AND npcminlevel=4").toInt();
+    CHECK(low < high && a.least_coins == low && a.most_coins == high);
+    CHECK(run_loot(db, -1, 0, 1, 10, 1).empty == 10);
+
+    SimulatorPanel panel(db, names);
+    CHECK(panel.set_object(12591));
+    panel.run();
+    CHECK(panel.result().runs == 10000 && !panel.result().items.empty() && panel.findChild<QTreeWidget*>()->topLevelItemCount() == static_cast<int>(panel.result().items.size()));
+    CHECK(!panel.set_object(6086));  // a hat drops nothing
+}
+
 static void test_lists(const char* path) {
     DbManager db;
     db.open(path, false);
@@ -1032,6 +1068,7 @@ int main(int argc, char** argv) {
         test_activity(argv[1]);
         test_property(argv[1]);
         test_levels(argv[1]);
+        test_loot_run(argv[1]);
         test_lists(argv[1]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
     }

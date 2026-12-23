@@ -741,6 +741,7 @@ void FormPanel::build_enemy() {
     form = group("Drops");
     add(form, "Loot matrix", line(at("LootMatrixIndex"), "Which items: see Loot & Vendors"));
     form->addRow(drops(at("LootMatrixIndex")));
+    form->addRow(button("Smash it 10,000 times…", [this] { emit try_loot(key_); }));
     add(form, "Coins", row_of({line(at("CurrencyIndex"), "CurrencyTable.currencyIndex"), coins(at("CurrencyIndex"), at("level"))}));
 
     if (const auto walk = move.id > 0 ? rowid_of("MovementAIComponent", "id", move.id) : std::nullopt) {

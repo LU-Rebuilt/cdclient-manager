@@ -61,6 +61,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     };
     connect(lists_panel_, &ListsPanel::open_record, this, open);
     connect(levels_panel_, &LevelsPanel::open_record, this, open);
+    connect(loot_panel_, &LootManagerPanel::open_record, this, open);
+    connect(record_panel_, &RecordPanel::try_loot, this, [this](qlonglong object) {
+        tabs_->setCurrentWidget(loot_panel_);
+        loot_panel_->try_object(object);
+    });
     connect(review_panel_, &ReviewPanel::status_message, this, &MainWindow::on_status_message);
     connect(record_panel_, &RecordPanel::go_to_row, this, &MainWindow::go_to_row);
     connect(review_panel_, &ReviewPanel::go_to_row, this, &MainWindow::go_to_row);

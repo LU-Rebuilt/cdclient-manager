@@ -54,6 +54,7 @@ public:
 signals:
     void status_message(const QString& msg);
     void go_to_row(const std::string& table, int64_t rowid);
+    void try_loot(qlonglong object);
 
 private:
     struct Link { const char *table, *column, *unique_column; };  // rows of `table` with column = key

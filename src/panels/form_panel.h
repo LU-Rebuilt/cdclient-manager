@@ -54,6 +54,7 @@ public:
 signals:
     void open_record(const std::string& kind_table, qlonglong key);
     void separate_component(int64_t registry_rowid);
+    void try_loot(qlonglong object);
 
 private:
     struct Place { std::string table; int64_t rowid = 0; std::string column; };

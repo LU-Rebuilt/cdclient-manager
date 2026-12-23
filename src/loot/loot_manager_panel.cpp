@@ -10,11 +10,14 @@ LootManagerPanel::LootManagerPanel(Editor& editor, Names& names, QWidget* parent
     loot_panel_   = new LootPanel(editor, names, this);
     vendor_panel_ = new VendorPanel(editor, this);
     object_panel_ = new ObjectLootPanel(editor, this);
+    simulator_    = new SimulatorPanel(editor.db(), names, this);
 
     tabs_ = new QTabWidget;
     tabs_->addTab(loot_panel_,   "Loot Matrices");
     tabs_->addTab(vendor_panel_, "Vendors");
     tabs_->addTab(object_panel_, "Objects && Enemies");
+    tabs_->addTab(simulator_,    "Try it");
+    connect(simulator_, &SimulatorPanel::open_record, this, &LootManagerPanel::open_record);
 
     connect(loot_panel_,   &LootPanel::status_message,
             this, &LootManagerPanel::status_message);
@@ -39,6 +42,12 @@ void LootManagerPanel::reload() {
     loot_panel_->reload();
     vendor_panel_->reload();
     object_panel_->reload();
+    simulator_->reload();
+}
+
+void LootManagerPanel::try_object(qlonglong object) {
+    tabs_->setCurrentWidget(simulator_);
+    if (simulator_->set_object(object)) simulator_->run();
 }
 
 void LootManagerPanel::navigate_to_loot_matrix(int lmi) {

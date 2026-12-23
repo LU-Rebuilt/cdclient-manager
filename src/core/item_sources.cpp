@@ -43,17 +43,17 @@ QString chance_text(double chance) {
     return percent > 0 && percent < 0.01 ? "under 0.01 %" : QString::number(percent, 'f', percent < 10 ? 2 : 1) + " %";
 }
 
-std::vector<std::pair<qlonglong, double>> contents_of(DbManager& db, qlonglong matrix) {
-    struct Line { qlonglong table, rarities; double roll; int min, max; };
-    std::vector<Line> lines;
+std::vector<LootLine> loot_lines(DbManager& db, qlonglong matrix) {
+    std::vector<LootLine> out;
+    std::vector<std::pair<qlonglong, qlonglong>> tables;  // the loot table and the rarity table
     db.query("SELECT LootTableIndex, RarityTableIndex, percent, minToDrop, maxToDrop FROM LootMatrix WHERE LootMatrixIndex=? ORDER BY rowid;", [&](sqlite3_stmt* s) {
-        lines.push_back({sqlite3_column_int64(s, 0), sqlite3_column_int64(s, 1), sqlite3_column_double(s, 2), sqlite3_column_int(s, 3), sqlite3_column_int(s, 4)});
+        tables.emplace_back(sqlite3_column_int64(s, 0), sqlite3_column_int64(s, 1));
+        out.push_back({sqlite3_column_double(s, 2), sqlite3_column_int(s, 3), sqlite3_column_int(s, 4), {}});
     }, {matrix});
-    std::map<qlonglong, double> none;
-    for (const Line& l : lines) {
+    for (size_t l = 0; l < out.size(); ++l) {
         std::vector<std::pair<double, int>> steps;
         db.query("SELECT randmax, rarity FROM RarityTable WHERE RarityTableIndex=?;",
-                 [&](sqlite3_stmt* s) { steps.push_back({sqlite3_column_double(s, 0), sqlite3_column_int(s, 1)}); }, {l.rarities});
+                 [&](sqlite3_stmt* s) { steps.push_back({sqlite3_column_double(s, 0), sqlite3_column_int(s, 1)}); }, {tables[l].second});
         std::vector<qlonglong> items;
         std::vector<int> rarities;
         db.query("SELECT t.itemid, i.rarity FROM LootTable t LEFT JOIN (SELECT c.id AS lot, x.rarity FROM ComponentsRegistry c"
@@ -61,12 +61,19 @@ std::vector<std::pair<qlonglong, double>> contents_of(DbManager& db, qlonglong m
                  [&](sqlite3_stmt* s) {
                      items.push_back(sqlite3_column_int64(s, 0));
                      rarities.push_back(sqlite3_column_int(s, 1));
-                 }, {l.table});
+                 }, {tables[l].first});
         const auto draws = draw_chances(rarities, steps);
-        std::map<qlonglong, double> per_draw;  // a table can name an item twice
-        for (size_t i = 0; i < items.size(); ++i) per_draw[items[i]] += draws[i];
-        for (const auto& [lot, chance] : per_draw) none.try_emplace(lot, 1.0).first->second *= 1 - drop_chance(l.roll, l.min, l.max, std::min(chance, 1.0));
+        std::map<qlonglong, double> together;  // a table can name an item twice
+        for (size_t i = 0; i < items.size(); ++i) together[items[i]] += draws[i];
+        out[l].per_draw.assign(together.begin(), together.end());
     }
+    return out;
+}
+
+std::vector<std::pair<qlonglong, double>> contents_of(DbManager& db, qlonglong matrix) {
+    std::map<qlonglong, double> none;
+    for (const LootLine& l : loot_lines(db, matrix))
+        for (const auto& [lot, chance] : l.per_draw) none.try_emplace(lot, 1.0).first->second *= 1 - drop_chance(l.roll, l.min, l.max, std::min(chance, 1.0));
     std::vector<std::pair<qlonglong, double>> out;
     for (const auto& [lot, chance] : none) out.push_back({lot, 1 - chance});
     std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second > b.second; });

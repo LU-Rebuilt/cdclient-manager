@@ -91,6 +91,7 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
 
     form_ = new FormPanel(editor_, names_);
     connect(form_, &FormPanel::open_record, this, &RecordPanel::open);
+    connect(form_, &FormPanel::try_loot, this, &RecordPanel::try_loot);
     connect(form_, &FormPanel::separate_component, this, [this](int64_t registry) { separate_component(registry); });
     views_ = new QTabWidget;
     beside_form_ = new PreviewView(db_);

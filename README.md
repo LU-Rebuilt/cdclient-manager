@@ -21,7 +21,7 @@ Qt6-based CDClient database manager for LEGO Universe.
 - **Lists** — Ready-made lists that join the tables: items, bricks, everything that can be smashed, NPCs, vendors, what each loot matrix gives and how likely, scripts, models, physics. Most follow the views of LEGO's own database. Filter, sort, save as `.csv`; double-click opens the object
 - **Levels** — The U-Score every level needs, as a chart and a table to edit, the steps made longer or shorter from any level on, and what players get on the way
 - **Tables** — Browse, filter, sort and edit any table. Right-click a cell to go to what it refers to, choose another by name, or see what uses the row
-- **Loot & Vendors** — Loot matrices, object loot and vendor stock
+- **Loot & Vendors** — Loot matrices, object loot and vendor stock, and *Try it*: smash an enemy or open a package thousands of times and see what comes out
 - **Skill Editor** — The behavior tree editor, built from the [skill-editor](https://github.com/LU-Rebuilt/skill-editor) repo
 - **Changes & Checks** — What you changed since the backup, or how two databases differ, also as SQL; SQL files can be imported, with a preview first; and references that lead nowhere
 - **Relations** and **ER Diagram** — The relations of the original database, from its own diagram, which can be added as foreign keys
