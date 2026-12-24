@@ -4,6 +4,7 @@
 #include "netdevil/zone/luz/luz_reader.h"
 #include "netdevil/zone/lvl/lvl_reader.h"
 
+#include <QDateTime>
 #include <QFileInfo>
 #include <algorithm>
 #include <map>
@@ -65,6 +66,45 @@ std::optional<ZoneFile> read_zone(const QString& res, const QString& zone_name, 
                                        static_cast<int>(path.spawner.num_to_maintain), point.position.x, point.position.z});
     }
     return zone;
+}
+
+const std::vector<ZoneAtlas::Entry>& ZoneAtlas::zones(DbManager& db, const QString& res) {
+    std::vector<std::pair<qlonglong, QString>> named;
+    if (db.is_open() && db.has_table("ZoneTable"))
+        db.query("SELECT zoneID, zoneName FROM ZoneTable WHERE zoneName LIKE '%.luz' ORDER BY zoneID;",
+                 [&](sqlite3_stmt* s) { named.emplace_back(sqlite3_column_int64(s, 0), db.text(s, 1).trimmed()); });
+    QString key = res;
+    std::map<QString, QString> paths;
+    for (const auto& [zone, name] : named) {
+        const auto [at, added] = paths.try_emplace(name);
+        if (added && !res.isEmpty()) at->second = nif_viewer::foundFile(res, "maps/" + name);
+        key += QString("|%1=%2").arg(zone).arg(at->second.isEmpty() ? QString() : at->second + QFileInfo(at->second).lastModified().toString(Qt::ISODateWithMs));
+    }
+    if (key == key_) return zones_;
+    zones_.clear();
+    std::map<QString, std::shared_ptr<const ZoneFile>> files;
+    for (const auto& [zone, name] : named) {
+        if (paths.at(name).isEmpty()) continue;
+        const auto [at, added] = files.try_emplace(paths.at(name));
+        if (added)
+            if (auto file = read_zone(res, name)) at->second = std::make_shared<const ZoneFile>(std::move(*file));
+        if (at->second) zones_.push_back({zone, at->second});
+    }
+    key_ = key;
+    return zones_;
+}
+
+std::vector<ZoneAtlas::Place> ZoneAtlas::places_of(DbManager& db, const QString& res, qlonglong lot) {
+    std::vector<Place> out;
+    for (const Entry& e : zones(db, res)) {
+        Place place{e};
+        for (const Placement& p : e.file->placements) {
+            if (p.lot != lot) continue;
+            ++(p.way == Placement::Way::Placed ? place.placed : p.way == Placement::Way::Spawner ? place.spawners : place.network_places);
+        }
+        if (place.placed + place.spawners + place.network_places) out.push_back(std::move(place));
+    }
+    return out;
 }
 
 std::vector<ZoneObject> objects_in(DbManager& db, Names& names, const ZoneFile& zone) {

@@ -5,6 +5,7 @@
 #include "relations.h"
 
 #include <QStringList>
+#include <memory>
 #include <optional>
 
 namespace cdclient_manager {
@@ -28,6 +29,24 @@ struct ZoneFile {
 // zone_name: ZoneTable.zoneName, a path from res/maps. Empty: the file is not there or broken,
 // and `why` says so.
 std::optional<ZoneFile> read_zone(const QString& res, const QString& zone_name, QString* why = nullptr);
+
+// Every zone of the database whose file the client has. Reading them takes a moment, so they are
+// kept until the database names other files or one of them changes.
+class ZoneAtlas {
+public:
+    struct Entry {
+        qlonglong zone = 0;
+        std::shared_ptr<const ZoneFile> file;  // zones can share one
+    };
+    const std::vector<Entry>& zones(DbManager& db, const QString& res);
+    // The zones where an object is, by number, and how often it is there in each way.
+    struct Place { Entry entry; int placed = 0, spawners = 0, network_places = 0; };
+    std::vector<Place> places_of(DbManager& db, const QString& res, qlonglong lot);
+
+private:
+    QString key_;
+    std::vector<Entry> zones_;
+};
 
 // One kind of object in a zone.
 struct ZoneObject {

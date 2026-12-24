@@ -18,6 +18,7 @@ An editor for the client database (CDClient) of LEGO Universe: objects, missions
   - **New NPC** — A whole minifig NPC in one step: looks and clothes (also taken over from another one), missions, shop, health, skills and scripts. A preview shows it while you choose
   - **Preview** — An object's model in 3D with its animations, and its icon, from the client's files. Minifigs with their own face, prints, hair and what they wear
   - **Animations** — What an object does when: the rows of its animation groups, each played on its model with a click, and edited in place
+  - **Where it stands** — For any object: the zones it is in, how often, and where, on a map
   - **Where from** — For any item: who drops or sells it, which mission, activity or level gives it, and how likely
   - **Chain** — For any mission: a map of the missions it needs and those that need it, with what can never be started
   - **Enemies and other things to smash** have a form: health, faction, how they fight and walk, skills with how often each is used, and drops with their chances

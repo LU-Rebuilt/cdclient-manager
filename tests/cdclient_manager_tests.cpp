@@ -30,6 +30,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QPushButton>
 #include <QSettings>
@@ -1332,6 +1333,36 @@ static void test_zone(const char* path, const char* res) {
         last = o.kind;
     }
     CHECK(places == gardens->placements.size() && kinds.contains("Mission givers") && kinds.contains("Shops") && kinds.contains("Enemies") && kinds.contains("Ways to other zones"));
+
+    {   // A stray object does not shrink the map, a zone without any is shown whole
+        std::vector<QPointF> grid;
+        for (int x = 0; x < 20; ++x)
+            for (int y = 0; y < 10; ++y) grid.emplace_back(x * 10, y * 10);
+        CHECK(ZoneMap::frame(grid) == QRectF(0, 0, 190, 90) && ZoneMap::frame({}).isNull() && ZoneMap::frame({{5, 7}}) == QRectF(5, 7, 0, 0));
+        grid.emplace_back(-30000, 90000);
+        CHECK(ZoneMap::frame(grid) == QRectF(0, 0, 190, 90));
+    }
+
+    // The other way round: the Stromlings of Avant Gardens
+    ZoneAtlas atlas;
+    QElapsedTimer clock;
+    clock.start();
+    const size_t zones = atlas.zones(db, res).size();
+    const qint64 first_time = clock.restart();
+    const auto found = atlas.places_of(db, res, 4712);
+    std::printf("  %zu zones in %lld ms, then %lld ms; Stromlings in %zu\n", zones, first_time, clock.elapsed(), found.size());
+    const auto in_gardens = std::find_if(found.begin(), found.end(), [](const auto& p) { return p.entry.zone == 1100; });
+    CHECK(zones > 25 && in_gardens != found.end());
+    int stromlings = 0;
+    for (const Placement& p : gardens->placements) stromlings += p.lot == 4712;
+    CHECK(in_gardens != found.end() && in_gardens->placed + in_gardens->spawners + in_gardens->network_places == stromlings && stromlings > 50);
+    CHECK(atlas.places_of(db, res, 999999).empty());
+    // Both ways agree for everything in the zone
+    for (const ZoneObject& o : objects_in(db, names, *gardens)) {
+        const auto of = atlas.places_of(db, res, o.lot);
+        const auto at = std::find_if(of.begin(), of.end(), [](const auto& p) { return p.entry.zone == 1100; });
+        CHECK(at != of.end() && at->placed == o.placed && at->spawners == o.spawners && at->network_places == o.network_places);
+    }
 
     int read = 0, broken = 0;
     std::vector<QString> files;

@@ -112,6 +112,9 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     views_->addTab(zone_, "What is there");
     animations_ = new AnimationsView(editor_, names_);
     views_->addTab(animations_, "Animations");
+    stands_ = new ObjectZonesView(db_, names_);
+    views_->addTab(stands_, "Where it stands");
+    connect(stands_, &ObjectZonesView::open_record, this, &RecordPanel::open);
     connect(zone_, &ZoneView::open_record, this, &RecordPanel::open);
     connect(sources_, &SourcesView::open_record, this, &RecordPanel::open);
     connect(chain_, &ChainView::open_record, this, &RecordPanel::open);
@@ -357,6 +360,7 @@ void RecordPanel::show_current() {
         views_->setTabVisible(3, open_one && table == "Missions");
         views_->setTabVisible(4, open_one && table == "Objects");
         views_->setTabVisible(5, open_one && table == "ZoneTable");
+        views_->setTabVisible(7, open_one && table == "Objects");
         views_->setTabVisible(6, open_one && table == "Objects" && !animation_groups(db_, key_).empty());
         views_->setCurrentIndex(views_->isTabVisible(view_) ? view_ : has_form ? 0 : 1);
     }
@@ -450,6 +454,7 @@ void RecordPanel::fill_view() {
     }
     if (views_->currentWidget() == chain_) chain_->show_mission(key_);
     if (views_->currentWidget() == zone_) zone_->show_zone(key_);
+    if (views_->currentWidget() == stands_) stands_->show_object(key_);
     if (views_->currentWidget() == animations_) animations_->show_object(key_);
 }
 

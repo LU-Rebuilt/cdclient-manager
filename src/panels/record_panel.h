@@ -102,6 +102,7 @@ private:
     ChainView* chain_;
     ZoneView* zone_;
     AnimationsView* animations_;
+    ObjectZonesView* stands_;
     PreviewView* preview_;       // the tab
     PreviewView* beside_form_;
     QSplitter* form_page_;
