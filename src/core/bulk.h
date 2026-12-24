@@ -4,7 +4,7 @@
 
 #include "editor.h"
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct BulkRow {
     std::string table;
@@ -35,4 +35,4 @@ struct BulkPlan {
 BulkPlan plan_bulk(DbManager& db, const std::vector<BulkRow>& rows, const std::string& column, const BulkOperation& operation);
 bool apply_bulk(Editor& editor, const BulkPlan& plan, const QString& name);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

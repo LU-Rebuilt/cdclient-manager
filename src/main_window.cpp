@@ -13,10 +13,10 @@
 #include <QApplication>
 #include <QSettings>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    setWindowTitle("CDClient Manager");
+    setWindowTitle("LU Resource Manager");
     resize(1400, 860);
 
     undo_stack_ = new QUndoStack(this);
@@ -128,10 +128,10 @@ void MainWindow::setup_menus() {
 
     auto* help_menu = menuBar()->addMenu("&Help");
     help_menu->addAction("&About", this, [this] {
-        QMessageBox::about(this, "About CDClient Manager",
-            QString("<h3>CDClient Manager %1</h3>"
-                    "<p>An editor for the client database of LEGO Universe.</p>"
-                    "<p><a href=\"https://github.com/LU-Rebuilt/cdclient-manager\">github.com/LU-Rebuilt/cdclient-manager</a><br>"
+        QMessageBox::about(this, "About LU Resource Manager",
+            QString("<h3>LU Resource Manager %1</h3>"
+                    "<p>An editor for the database, the text and the files of the LEGO Universe client.</p>"
+                    "<p><a href=\"https://github.com/LU-Rebuilt/resource-manager\">github.com/LU-Rebuilt/resource-manager</a><br>"
                     "Free software under the GNU Affero General Public License, version 3.</p>"
                     "<p>LEGO is a trademark of the LEGO Group, which has nothing to do with this program.</p>").arg(QApplication::applicationVersion()));
     });
@@ -298,10 +298,10 @@ void MainWindow::on_diagram_table_activated(const QString& table_name) {
 void MainWindow::refresh_title() {
     if (db_.is_open()) {
         auto p = QString::fromStdString(db_.path());
-        setWindowTitle("CDClient Manager — " + p.section('/', -1));
+        setWindowTitle("LU Resource Manager — " + p.section('/', -1));
     } else {
-        setWindowTitle("CDClient Manager");
+        setWindowTitle("LU Resource Manager");
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

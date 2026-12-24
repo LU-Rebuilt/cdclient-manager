@@ -11,7 +11,7 @@
 #include <QTableView>
 #include <QWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class TableViewPanel : public QWidget {
     Q_OBJECT
@@ -59,4 +59,4 @@ private:
     QLabel* row_count_label_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -12,7 +12,7 @@
 
 #include "package.h"
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 QByteArray write_migration(const ModPackage& package);
 
@@ -22,4 +22,4 @@ QString migration_problem(const QString& path);
 // the server's own.
 int next_migration(const QString& folder);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

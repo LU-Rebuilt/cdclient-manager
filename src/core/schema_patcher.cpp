@@ -2,7 +2,7 @@
 
 #include <sstream>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 SchemaPatcher::SchemaPatcher(DbManager& db) : db_(db) {}
 
@@ -156,4 +156,4 @@ std::vector<std::string> SchemaPatcher::check_fk_integrity() {
     return violations;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -10,7 +10,7 @@
 #include <QWidget>
 #include <optional>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class ModsPanel : public QWidget {
     Q_OBJECT
@@ -39,4 +39,4 @@ private:
     QPushButton *install_, *remove_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

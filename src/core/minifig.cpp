@@ -11,7 +11,7 @@
 #include <optional>
 #include <utility>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -179,4 +179,4 @@ QStringList dress_minifig(nif_viewer::NifGLWidget& view, DbManager& db, const QS
     return missing;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

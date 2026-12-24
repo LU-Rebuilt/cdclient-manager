@@ -8,7 +8,7 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 std::optional<qlonglong> pick(QWidget* parent, Names& names, const std::string& table, const std::string& key, qlonglong current) {
     QDialog dialog(parent);
@@ -54,4 +54,4 @@ std::optional<qlonglong> pick(QWidget* parent, Names& names, const std::string& 
     return list->currentItem()->data(Qt::UserRole).toLongLong();
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

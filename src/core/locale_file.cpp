@@ -4,7 +4,7 @@
 #include <QFileInfo>
 #include <QSaveFile>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 const std::vector<PhraseKind>& phrase_kinds() {
     static const std::vector<PhraseKind> list = {
@@ -99,4 +99,4 @@ void LocaleFile::save() {
         throw DbError("Could not write " + path_.toStdString() + ": " + file.errorString().toStdString());
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

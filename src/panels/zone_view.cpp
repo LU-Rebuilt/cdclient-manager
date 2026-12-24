@@ -11,7 +11,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 ZoneMap::ZoneMap(QWidget* parent) : QWidget(parent) { setMinimumWidth(220); }
 
@@ -257,4 +257,4 @@ void ObjectZonesView::choose() {
     map_->choose(std::move(here));
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

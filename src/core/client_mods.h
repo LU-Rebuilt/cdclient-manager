@@ -13,7 +13,7 @@
 #include <QStringList>
 #include <vector>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class ZipReader;
 
@@ -60,4 +60,4 @@ private:
     QMap<QString, Before> before_;  // by path in lower case
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

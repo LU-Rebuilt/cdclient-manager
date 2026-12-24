@@ -1,4 +1,4 @@
-// CDClient Manager
+// LU Resource Manager, called CDClient Manager up to v1.0.0-beta.1
 // Qt6 GUI for browsing CDClient tables and managing schema patches (FK constraints,
 // migrations) on top of a CDClient SQLite database.
 //
@@ -6,7 +6,7 @@
 //   - CDClient SQLite (.sqlite) — converted from FDB via fdb_converter
 //
 // Usage:
-//   cdclient_manager [cdclient.sqlite]
+//   resource_manager [cdclient.sqlite]
 //
 // If a path is given, loads it immediately. Otherwise use File > Open.
 
@@ -19,6 +19,13 @@
 #include <QSettings>
 #include <QSurfaceFormat>
 
+// Settings from when it had its old name
+static void take_over_settings() {
+    QSettings now, old("LU-Rebuilt", "CDClientManager");
+    if (!now.allKeys().isEmpty()) return;
+    for (const QString& key : old.allKeys()) now.setValue(key, old.value(key));
+}
+
 int main(int argc, char* argv[]) {
     // The preview draws with the old fixed-function OpenGL.
     QSurfaceFormat format;
@@ -30,11 +37,12 @@ int main(int argc, char* argv[]) {
 
     QApplication app(argc, argv);
     app.setOrganizationName("LU-Rebuilt");
-    app.setApplicationName("CDClientManager");
-    app.setApplicationVersion(CDCLIENT_MANAGER_VERSION);
+    app.setApplicationName("ResourceManager");
+    app.setApplicationVersion(RESOURCE_MANAGER_VERSION);
+    take_over_settings();
 
     qt_common::applyAppearance();  // before the window is made
-    cdclient_manager::MainWindow window;
+    resource_manager::MainWindow window;
     qt_common::addAppearanceMenu(window.menuBar());
     window.show();
 

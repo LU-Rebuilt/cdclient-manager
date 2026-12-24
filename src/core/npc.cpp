@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -106,4 +106,4 @@ qlonglong create_npc(Batch& b, const NpcPlan& plan) {
     return lot;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

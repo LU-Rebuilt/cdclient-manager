@@ -10,7 +10,7 @@
 #include <QSplitter>
 #include <sqlite3.h>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 VendorPanel::VendorPanel(Editor& editor, QWidget* parent)
     : QWidget(parent), db_(editor.db()), editor_(editor) {
@@ -258,4 +258,4 @@ void VendorPanel::on_filter_changed(const QString& text) {
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

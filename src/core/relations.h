@@ -10,7 +10,7 @@
 #include <QString>
 #include <map>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct Relation {
     const char *table, *column;          // the column that refers ...
@@ -53,4 +53,4 @@ private:
     QString language_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

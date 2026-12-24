@@ -4,7 +4,7 @@
 
 #include "db_manager.h"
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct RowEdit {
     QVariant key;  // of TableDiff::key
@@ -36,4 +36,4 @@ void apply(Batch& batch, const std::vector<TableDiff>& diffs);
 // What an SQL script would change, found by running it on a copy.
 std::vector<TableDiff> preview_sql(DbManager& db, const QByteArray& script);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

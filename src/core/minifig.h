@@ -13,7 +13,7 @@
 
 namespace nif_viewer { class NifGLWidget; }
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct MinifigLook {
     // MinifigComponent. Colors are BrickColors.id, the rest numbers of the decals.
@@ -36,4 +36,4 @@ QImage minifig_texture(DbManager& db, const QString& res, const MinifigLook& loo
 // could not be shown.
 QStringList dress_minifig(nif_viewer::NifGLWidget& view, DbManager& db, const QString& res, const MinifigLook& look);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

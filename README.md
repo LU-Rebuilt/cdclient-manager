@@ -1,11 +1,13 @@
-# cdclient-manager
+# LU Resource Manager
 
-An editor for the client database (CDClient) of LEGO Universe: objects, missions, items, enemies, loot, shops, skills, zones and their text, as forms, lists and tables.
+An editor for what is in the client of LEGO Universe: its database (CDClient) with objects, missions, items, enemies, loot, shops, skills and zones, the game text, and the files that mods bring along.
+
+*Up to v1.0.0-beta.1 this was called CDClient Manager.*
 
 ## Getting started
 
-1. Download it from the [releases](https://github.com/LU-Rebuilt/cdclient-manager/releases):
-   - **Windows** 10 or newer: unpack the zip and start `cdclient_manager.exe`
+1. Download it from the [releases](https://github.com/LU-Rebuilt/resource-manager/releases):
+   - **Windows** 10 or newer: unpack the zip and start `resource_manager.exe`
    - **macOS** (Intel and Apple silicon): the app is not signed by a known developer, so open it the first time with a right-click and *Open*, or allow it in *System Settings > Privacy & Security*
    - **Linux**: needs Qt 6.7 or newer (Widgets, OpenGL) and glibc 2.38 from your system; else build it as below
 2. *File > Open*: `cdclient.fdb` from a client's `res` folder, or a `.sqlite` made from one. Work on a copy of the client

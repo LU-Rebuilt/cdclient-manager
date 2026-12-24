@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 constexpr double kWidth = 210, kHeight = 46, kAcross = 290, kDown = 58;
@@ -176,4 +176,4 @@ bool ChainView::eventFilter(QObject* object, QEvent* event) {
     return QWidget::eventFilter(object, event);
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -6,7 +6,7 @@
 #include <map>
 #include <set>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -90,4 +90,4 @@ bool apply_bulk(Editor& editor, const BulkPlan& plan, const QString& name) {
     });
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

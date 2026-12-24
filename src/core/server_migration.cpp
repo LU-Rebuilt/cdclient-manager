@@ -3,7 +3,7 @@
 #include <QDir>
 #include <QFileInfo>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -105,4 +105,4 @@ int next_migration(const QString& folder) {
     return static_cast<int>(next);
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

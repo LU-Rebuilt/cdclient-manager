@@ -4,7 +4,7 @@
 #include <QRegularExpression>
 #include <cmath>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 Outline read_outline(const QString& path) {
     Outline out;
@@ -75,4 +75,4 @@ void OutlineView::paintEvent(QPaintEvent*) {
                QString("%1 x %2, %3 corners").arg(qRound(box.width())).arg(qRound(box.height())).arg(outline_.corners.size()));
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -16,7 +16,7 @@
 #include <QWidget>
 #include <QTabWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class LootManagerPanel : public QWidget {
     Q_OBJECT
@@ -41,4 +41,4 @@ private:
     void navigate_to_loot_matrix(int lmi);
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

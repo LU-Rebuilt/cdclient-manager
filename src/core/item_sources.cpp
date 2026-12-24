@@ -4,7 +4,7 @@
 #include <QRegularExpression>
 #include <algorithm>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 std::map<qlonglong, double> matrices_with(DbManager& db, qlonglong lot) {
     std::map<qlonglong, std::vector<std::pair<double, int>>> steps;
@@ -179,4 +179,4 @@ std::vector<ItemSource> item_sources(DbManager& db, qlonglong lot) {
     return out;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -14,7 +14,7 @@
 #include <QSpinBox>
 #include <QTreeWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class NpcDialog : public QDialog {
     Q_OBJECT
@@ -44,4 +44,4 @@ private:
     PreviewView* preview_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

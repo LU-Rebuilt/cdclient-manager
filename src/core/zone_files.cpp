@@ -10,7 +10,7 @@
 #include <map>
 #include <set>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // The object that makes others; its config says which
 static constexpr uint32_t kSpawner = 176;
@@ -195,4 +195,4 @@ std::vector<ZoneObject> objects_in(DbManager& db, Names& names, const ZoneFile& 
     return out;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

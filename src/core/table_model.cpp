@@ -3,7 +3,7 @@
 #include <QColor>
 #include <algorithm>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 TableModel::TableModel(Editor& editor, Names& names, QObject* parent)
     : QAbstractTableModel(parent), editor_(editor), db_(editor.db()), names_(names) {
@@ -177,4 +177,4 @@ void TableModel::follow(const std::vector<Change>& changes) {
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

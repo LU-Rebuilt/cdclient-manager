@@ -3,7 +3,7 @@
 
 #include "db_manager.h"
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // Throws DbError.
 void fdb_to_sqlite(const std::string& fdb_path, const std::string& sqlite_path);
@@ -12,4 +12,4 @@ void fdb_to_sqlite(const std::string& fdb_path, const std::string& sqlite_path);
 // reads it, whatever the database holds.
 void write_fdb(DbManager& db, const std::string& fdb_path);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

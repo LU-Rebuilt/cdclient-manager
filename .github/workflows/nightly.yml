@@ -40,7 +40,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       macos: ${{ github.event_name != 'push' }}
-      artifact: cdclient-manager-nightly
+      artifact: resource-manager-nightly
       macos_format: tar.gz
 
   release:

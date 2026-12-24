@@ -2,7 +2,7 @@
 
 #include <QVBoxLayout>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 LootManagerPanel::LootManagerPanel(Editor& editor, Names& names, QWidget* parent)
     : QWidget(parent) {
@@ -65,4 +65,4 @@ void LootManagerPanel::navigate_to_loot_matrix(int lmi) {
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

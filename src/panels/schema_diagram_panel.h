@@ -24,7 +24,7 @@
 #include <QLabel>
 #include <QWheelEvent>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // ---- Graphics items --------------------------------------------------------
 
@@ -113,4 +113,4 @@ private:
     std::vector<FkLineItem*>                        fk_lines_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -22,7 +22,7 @@
 #include <QRegularExpression>
 #include <array>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 static QString shown(const QVariant& v) { return v.isValid() ? DbManager::display(v) : "NULL"; }
 
@@ -140,7 +140,7 @@ bool ReviewPanel::preview(const QString& sql_path) {
 bool ReviewPanel::apply() {
     apply_->hide();
     const std::vector<TableDiff> diffs = diffs_;
-    if (!editor_.run("Import SQL", [&](Batch& b) { cdclient_manager::apply(b, diffs); })) return false;
+    if (!editor_.run("Import SQL", [&](Batch& b) { resource_manager::apply(b, diffs); })) return false;
     title_->setText("The changes were made. Undo takes them back.");
     return true;
 }
@@ -388,4 +388,4 @@ void ReviewPanel::check_references() {
     title_->setText(QString("%1 references lead nowhere. The original game data has many of these too; double-click one to go to it.").arg(total));
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -13,7 +13,7 @@
 #include <QSaveFile>
 #include <algorithm>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -282,4 +282,4 @@ QStringList ClientMods::altered() const {
     return out;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

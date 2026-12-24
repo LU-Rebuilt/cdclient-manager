@@ -11,7 +11,7 @@
 #include <set>
 #include <tuple>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class Batch;
 class LocaleFile;
@@ -81,4 +81,4 @@ std::vector<std::pair<std::string, std::string>> rows_of_thing(const std::string
 // Make the chosen changes. Returns how many rows changed.
 int apply_merge(Batch& batch, const MergePlan& plan);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -6,7 +6,7 @@
 #include <limits>
 #include <zlib.h>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -148,4 +148,4 @@ QByteArray ZipReader::read(const QString& name) const {
     return out;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

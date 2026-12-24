@@ -8,7 +8,7 @@
 #include <memory>
 #include <optional>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct Placement {
     enum class Way { Placed, Spawner, Network };
@@ -59,4 +59,4 @@ struct ZoneObject {
 // By kind, the ones players care about most first; within a kind by number.
 std::vector<ZoneObject> objects_in(DbManager& db, Names& names, const ZoneFile& zone);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -51,7 +51,7 @@ public:
     bool fitted_ = false;
 };
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // ---------------------------------------------------------------------------
 // TableBoxItem
@@ -504,4 +504,4 @@ void SchemaDiagramPanel::on_filter_changed(const QString& text) {
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

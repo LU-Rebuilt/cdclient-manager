@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <sstream>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // ---------------------------------------------------------------------------
 // Minimal OLE2 / CFB reader — just enough to extract named streams.
@@ -438,4 +438,4 @@ int register_fk_patches(DbManager& db, SchemaPatcher& patcher) {
     return registered;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

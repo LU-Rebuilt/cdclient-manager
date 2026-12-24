@@ -8,7 +8,7 @@
 #include <QGroupBox>
 #include <QDateTime>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 PatchLogPanel::PatchLogPanel(DbManager& db, QWidget* parent)
     : QWidget(parent), db_(db), patcher_(db) {
@@ -148,4 +148,4 @@ void PatchLogPanel::append_log(const QString& text) {
     log_view_->append(QString("[%1] %2").arg(ts, text));
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

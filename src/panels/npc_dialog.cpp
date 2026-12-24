@@ -13,7 +13,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -284,4 +284,4 @@ NpcPlan NpcDialog::plan() const {
     return p;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

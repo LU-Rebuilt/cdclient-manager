@@ -4,7 +4,7 @@
 #include <QImage>
 #include <QString>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // The client's res folder: the database's own, one beside it, or the one chosen before.
 // Empty: none is known.
@@ -17,4 +17,4 @@ bool is_res_folder(const QString& folder);  // it has mesh/ and textures/
 QString client_file(const QString& res, const QString& path);
 QImage read_dds(const QString& path);  // null if it cannot be read
 
-} // namespace cdclient_manager
+} // namespace resource_manager

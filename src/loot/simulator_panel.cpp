@@ -8,7 +8,7 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 // Sorted by the number behind the text
@@ -169,4 +169,4 @@ void SimulatorPanel::run() {
     summary_->setText(out.join(" "));
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

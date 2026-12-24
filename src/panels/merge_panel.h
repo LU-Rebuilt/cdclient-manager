@@ -18,7 +18,7 @@
 #include <memory>
 #include <optional>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class MergePanel : public QWidget {
     Q_OBJECT
@@ -74,4 +74,4 @@ private:
     QTreeWidget* tree_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

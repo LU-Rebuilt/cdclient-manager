@@ -21,7 +21,7 @@
 #include <QLabel>
 #include <QSplitter>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class LootPanel : public QWidget {
     Q_OBJECT
@@ -80,4 +80,4 @@ private:
     bool loading_ = false; // guard against recursive cell-changed signals
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

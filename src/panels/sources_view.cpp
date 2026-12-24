@@ -3,7 +3,7 @@
 #include <QHeaderView>
 #include <QVBoxLayout>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 SourcesView::SourcesView(DbManager& db, Names& names, QWidget* parent) : QWidget(parent), db_(db), names_(names) {
     about_ = new QLabel;
@@ -60,4 +60,4 @@ void SourcesView::show_item(qlonglong lot) {
                                     : "Double-click opens it. Scripts can give items too; the database does not show that.");
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

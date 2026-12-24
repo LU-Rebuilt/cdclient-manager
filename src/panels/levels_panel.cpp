@@ -15,7 +15,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 std::vector<Level> read_levels(DbManager& db) {
     std::vector<Level> out;
@@ -314,4 +314,4 @@ bool LevelsPanel::add_level() {
     });
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -7,7 +7,7 @@
 #include "editor.h"
 #include "minifig.h"
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct NpcPlan : MinifigLook {
     QString name;          // what players see
@@ -32,4 +32,4 @@ struct NpcPlan : MinifigLook {
 // Returns the new object's number, the lowest above all others. Throws DbError.
 qlonglong create_npc(Batch& batch, const NpcPlan& plan);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -7,7 +7,7 @@
 #include <QSaveFile>
 #include <QTemporaryDir>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 void fdb_to_sqlite(const std::string& fdb_path, const std::string& sqlite_path) {
     QFile in(QString::fromStdString(fdb_path));
@@ -63,4 +63,4 @@ void write_fdb(DbManager& db, const std::string& fdb_path) {
         throw DbError("Could not write " + fdb_path + ": " + out.errorString().toStdString());
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -7,7 +7,7 @@
 #include <functional>
 #include <set>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // Missions.prereqMissionID, as the client reads it: "1203,(1691|1669)" is 1203 and one of the two;
 // , & ; are "and", | is "or", ^ is "one of both", ! and ~ are "not". There is no precedence: from
@@ -43,4 +43,4 @@ struct MissionGraph {
 // Throws DbError.
 MissionGraph read_missions(DbManager& db, Names& names);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -5,7 +5,7 @@
 #include <QTemporaryDir>
 #include <map>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -197,4 +197,4 @@ std::vector<TableDiff> preview_sql(DbManager& db, const QByteArray& script) {
     return compare(changed, db.path());
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

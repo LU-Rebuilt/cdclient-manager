@@ -7,7 +7,7 @@
 #include <cstring>
 #include <numeric>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 #define DESTRUCTIBLE                                                                                         \
     "SELECT o.id AS [LOT@Objects], o.type AS [Type], d.faction AS [Faction], d.factionList AS [All factions]," \
@@ -249,4 +249,4 @@ ListRows read_list(DbManager& db, Names& names, const ListInfo& list) {
     return out;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -11,7 +11,7 @@
 #include <QTreeWidget>
 #include <QWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // RenderComponent.animationGroupIDs, "2024,2025", of one object.
 std::vector<qlonglong> animation_groups(DbManager& db, qlonglong object);
@@ -41,4 +41,4 @@ private:
     PreviewView* preview_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

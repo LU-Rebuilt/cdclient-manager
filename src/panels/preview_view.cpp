@@ -13,7 +13,7 @@
 #include <array>
 #include <cmath>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 PreviewView::PreviewView(DbManager& db, QWidget* parent) : QWidget(parent), db_(db) {
     message_ = new QLabel;
@@ -235,4 +235,4 @@ void PreviewView::play(int row) {
     playing_->setChecked(true);
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

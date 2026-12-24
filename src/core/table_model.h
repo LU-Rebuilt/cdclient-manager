@@ -9,7 +9,7 @@
 
 #include <QAbstractTableModel>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class TableModel : public QAbstractTableModel {
     Q_OBJECT
@@ -60,4 +60,4 @@ private:
     Qt::SortOrder sort_order_ = Qt::AscendingOrder;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

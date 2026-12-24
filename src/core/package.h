@@ -18,7 +18,7 @@
 
 #include <set>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class LocaleFile;
 
@@ -69,4 +69,4 @@ struct Unpacked {
 };
 Unpacked unpack(DbManager& mine, const LocaleFile* text, const std::vector<ModPackage>& packages, const QString& folder);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

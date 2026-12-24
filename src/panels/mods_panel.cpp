@@ -11,7 +11,7 @@
 #include <QMessageBox>
 #include <QVBoxLayout>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 struct Busy {
@@ -168,4 +168,4 @@ bool ModsPanel::remove(const QString& chosen, bool ask) {
     return true;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

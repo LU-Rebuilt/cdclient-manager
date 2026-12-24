@@ -22,7 +22,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 const std::vector<TaskType>& task_types() {
     static const std::vector<TaskType> list = {
@@ -1456,4 +1456,4 @@ void FormPanel::build_vehicle() {
     add(form, "Wrecks", pair("from speed", line(at("fWreckSpeedBase")), "and angle", line(at("fWreckMinAngle"))));
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

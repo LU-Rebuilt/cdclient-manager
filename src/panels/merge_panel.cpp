@@ -12,7 +12,7 @@
 #include <map>
 #include <set>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 enum Role { FromRole = Qt::UserRole, ToRole, LeafRole };  // the items of the plan under a row; whether it is one of them
@@ -459,4 +459,4 @@ bool MergePanel::merge() {
     return true;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

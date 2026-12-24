@@ -17,7 +17,7 @@
 #include <QLabel>
 #include <QSpinBox>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class ObjectLootPanel : public QWidget {
     Q_OBJECT
@@ -60,4 +60,4 @@ private:
     bool loading_ = false;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

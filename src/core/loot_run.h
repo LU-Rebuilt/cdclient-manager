@@ -4,7 +4,7 @@
 
 #include "item_sources.h"
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct LootRun {
     struct Item {
@@ -25,4 +25,4 @@ LootRun run_loot(DbManager& db, qlonglong matrix, qlonglong coins, int level, in
 // How many tries until one has had an item of this chance with this certainty; 0: never.
 qlonglong tries_for(double chance, double certainty = 0.9);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

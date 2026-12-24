@@ -1,5 +1,5 @@
 #pragma once
-// skill_editor_panel.h — Embeds the skill editor as a tab widget in cdclient-manager.
+// skill_editor_panel.h — Embeds the skill editor as a tab widget in resource-manager.
 //
 // skill_editor::MainWindow is a QMainWindow; embedding it inside a QWidget tab
 // is done by wrapping it in a layout and hiding its menu/status bars (the host
@@ -11,7 +11,7 @@
 
 namespace skill_editor { class MainWindow; }
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class SkillEditorPanel : public QWidget {
     Q_OBJECT
@@ -29,4 +29,4 @@ private:
     skill_editor::MainWindow* inner_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

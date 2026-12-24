@@ -13,7 +13,7 @@
 #include <QTreeWidget>
 #include <QWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct Level {
     int64_t rowid = 0;
@@ -85,4 +85,4 @@ private:
     QLabel* cap_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

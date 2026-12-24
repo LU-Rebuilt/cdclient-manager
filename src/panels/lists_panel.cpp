@@ -13,7 +13,7 @@
 #include <QVBoxLayout>
 #include <set>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 void ListModel::set(ListRows list) {
     beginResetModel();
@@ -303,4 +303,4 @@ void ListsPanel::save_csv(const QString& path) const {
         throw DbError("Could not write " + path.toStdString() + ": " + file.errorString().toStdString());
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

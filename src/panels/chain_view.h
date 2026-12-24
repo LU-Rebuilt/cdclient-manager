@@ -9,7 +9,7 @@
 #include <QSpinBox>
 #include <QWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class ChainView : public QWidget {
     Q_OBJECT
@@ -40,4 +40,4 @@ private:
     QGraphicsView* view_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

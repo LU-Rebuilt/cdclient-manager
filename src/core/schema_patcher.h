@@ -19,7 +19,7 @@
 #include <vector>
 #include <cstdint>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct PatchRecord {
     int64_t id = 0;
@@ -67,4 +67,4 @@ private:
     DbManager& db_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

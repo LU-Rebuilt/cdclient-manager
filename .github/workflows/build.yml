@@ -75,7 +75,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist
-          cp build/cdclient_manager dist/
+          cp build/resource_manager dist/
           tar -czf ${{ inputs.artifact }}-linux-x86_64.tar.gz -C dist .
 
       - name: Upload artifact
@@ -212,19 +212,19 @@ jobs:
           ARTIFACT: ${{ inputs.artifact }}
           FORMAT: ${{ inputs.macos_format }}
         run: |
-          for f in build/cdclient_manager; do lipo "$f" -verify_arch x86_64 arm64; done
+          for f in build/resource_manager; do lipo "$f" -verify_arch x86_64 arm64; done
           mkdir -p dist
-          APP=dist/CDClientManager.app
+          APP=dist/LUResourceManager.app
           mkdir -p "$APP/Contents/MacOS"
-          cp build/cdclient_manager "$APP/Contents/MacOS/"
+          cp build/resource_manager "$APP/Contents/MacOS/"
           cat > "$APP/Contents/Info.plist" << 'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>CFBundleExecutable</key><string>cdclient_manager</string>
-            <key>CFBundleName</key><string>CDClient Manager</string>
-            <key>CFBundleIdentifier</key><string>com.lu-rebuilt.cdclient-manager</string>
+            <key>CFBundleExecutable</key><string>resource_manager</string>
+            <key>CFBundleName</key><string>LU Resource Manager</string>
+            <key>CFBundleIdentifier</key><string>com.lu-rebuilt.resource-manager</string>
             <key>CFBundleVersion</key><string>1.0</string>
           </dict>
           </plist>
@@ -236,9 +236,9 @@ jobs:
           # One archive for both architectures, under both of the names people download.
           out="$ARTIFACT-macos-arm64.$FORMAT"
           if [ "$FORMAT" = zip ]; then
-            (cd dist && zip -qry "../$out" CDClientManager.app)
+            (cd dist && zip -qry "../$out" LUResourceManager.app)
           else
-            tar -czf "$out" -C dist CDClientManager.app
+            tar -czf "$out" -C dist LUResourceManager.app
           fi
           cp "$out" "$ARTIFACT-macos-x86_64.$FORMAT"
 

@@ -13,7 +13,7 @@
 #include <sqlite3.h>
 #include <sstream>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // ---- helpers ---------------------------------------------------------------
 
@@ -560,4 +560,4 @@ void LootPanel::on_filter_changed(const QString& text) {
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -4,7 +4,7 @@
 #include <cmath>
 #include <random>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 qlonglong tries_for(double chance, double certainty) {
     if (!(chance > 0)) return 0;
@@ -74,4 +74,4 @@ LootRun run_loot(DbManager& db, qlonglong matrix, qlonglong coins, int level, in
     return out;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

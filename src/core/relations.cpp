@@ -1,6 +1,6 @@
 #include "relations.h"
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 const std::vector<Relation>& relations() {
     static const std::vector<Relation> list = {
@@ -316,4 +316,4 @@ QString Names::meaning(const std::string& table, const std::string& column, cons
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

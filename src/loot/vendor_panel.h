@@ -18,7 +18,7 @@
 #include <QSpinBox>
 #include <QPushButton>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class VendorPanel : public QWidget {
     Q_OBJECT
@@ -65,4 +65,4 @@ private:
     bool loading_ = false;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -13,7 +13,7 @@
 #include <functional>
 #include <optional>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct Change {
     enum class Kind { Update, Insert, Delete, Text } kind;
@@ -66,7 +66,7 @@ public:
 signals:
     // Changes that were made, undone or redone. Undone ones arrive the way they were applied:
     // an undone Insert as a Delete, last change first.
-    void changed(const std::vector<cdclient_manager::Change>& changes);
+    void changed(const std::vector<resource_manager::Change>& changes);
     void failed(const QString& message);
 
 private:
@@ -79,4 +79,4 @@ private:
     QUndoStack* undo_stack_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

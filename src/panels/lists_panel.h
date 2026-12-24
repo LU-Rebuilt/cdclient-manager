@@ -14,7 +14,7 @@
 #include <QTreeWidget>
 #include <QWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class ListModel : public QAbstractTableModel {
     Q_OBJECT
@@ -88,4 +88,4 @@ private:
     QPushButton* many_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

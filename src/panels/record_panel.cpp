@@ -18,7 +18,7 @@
 #include <algorithm>
 #include <limits>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 // On every item: its table and row. On a value: its column. On a section: what a new row gets.
@@ -693,4 +693,4 @@ void RecordPanel::remove_record() {
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

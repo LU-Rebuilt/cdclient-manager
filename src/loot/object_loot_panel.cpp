@@ -10,7 +10,7 @@
 #include <QMessageBox>
 #include <sqlite3.h>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 ObjectLootPanel::ObjectLootPanel(Editor& editor, QWidget* parent)
     : QWidget(parent), db_(editor.db()), editor_(editor) {
@@ -339,4 +339,4 @@ void ObjectLootPanel::on_filter_changed(const QString& text) {
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

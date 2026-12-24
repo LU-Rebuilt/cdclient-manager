@@ -9,7 +9,7 @@
 #include <utility>
 #include <stdexcept>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // One column of a table. FDB has whole numbers, 32-bit floats and text.
 struct ColumnInfo {
@@ -104,4 +104,4 @@ private:
     bool is_1252_ = false;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

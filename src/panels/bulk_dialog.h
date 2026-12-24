@@ -10,7 +10,7 @@
 #include <QPushButton>
 #include <QTreeWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class BulkDialog : public QDialog {
     Q_OBJECT
@@ -44,4 +44,4 @@ private:
     QPushButton* apply_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

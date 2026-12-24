@@ -17,7 +17,7 @@
 #include <algorithm>
 #include <filesystem>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -411,4 +411,4 @@ Unpacked unpack(DbManager& mine, const LocaleFile* text, const std::vector<ModPa
     return out;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

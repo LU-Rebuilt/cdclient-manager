@@ -4,7 +4,7 @@
 #include <QVBoxLayout>
 #include <QStatusBar>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 SkillEditorPanel::SkillEditorPanel(QWidget* parent)
     : QWidget(parent) {
@@ -40,4 +40,4 @@ void SkillEditorPanel::load_database(const std::string& path) {
     inner_->load_database(path);
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct ListInfo {
     const char *group, *title, *about;
@@ -43,4 +43,4 @@ std::vector<double> draw_chances(const std::vector<int>& item_rarities, std::vec
 // At least one in `min` to `max` draws, which happen with the chance `roll`.
 double drop_chance(double roll, int min, int max, double per_draw);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

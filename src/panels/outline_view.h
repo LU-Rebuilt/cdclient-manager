@@ -7,7 +7,7 @@
 #include <QWidget>
 #include <vector>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct Outline {
     QPolygonF corners;            // x and z
@@ -31,4 +31,4 @@ private:
     Outline outline_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

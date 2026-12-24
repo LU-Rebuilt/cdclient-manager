@@ -25,7 +25,7 @@
 #include <vector>
 #include <cstdint>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct FkRelationship {
     std::string fk_name;     // e.g. "FK_BehaviorParameter_BehaviorTemplate"
@@ -62,4 +62,4 @@ std::string fk_patch_sql(const FkRelationship& fk, DbManager& db);
 class SchemaPatcher;
 int register_fk_patches(DbManager& db, SchemaPatcher& patcher);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

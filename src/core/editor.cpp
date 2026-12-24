@@ -3,7 +3,7 @@
 #include <QUndoCommand>
 #include <algorithm>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 static QVariant id(int64_t rowid) { return QVariant(static_cast<qlonglong>(rowid)); }
 
@@ -144,7 +144,7 @@ void Editor::together(const std::function<void()>& work) {
 }
 
 void Editor::write(const Change& c) {
-    if (c.kind != Change::Kind::Text) return cdclient_manager::write(db_, c);
+    if (c.kind != Change::Kind::Text) return resource_manager::write(db_, c);
     if (!locale_) throw DbError("No locale.xml is loaded.");
     const auto& [language, text] = c.after.front();
     locale_->set(QString::fromStdString(c.table), QString::fromStdString(language), text.isValid() ? text.toString() : QString());
@@ -198,4 +198,4 @@ bool Editor::remove(const std::string& table, const std::vector<int64_t>& rowids
                [&](Batch& b) { for (int64_t r : rowids) b.remove(table, r); });
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

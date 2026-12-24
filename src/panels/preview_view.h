@@ -17,7 +17,7 @@
 namespace nif_viewer { class NifGLWidget; }
 namespace lu::assets { struct NifFile; }
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class PreviewView : public QWidget {
     Q_OBJECT
@@ -61,4 +61,4 @@ private:
     QPushButton *playing_, *folder_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

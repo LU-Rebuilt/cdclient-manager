@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <map>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 struct Column { const char *title, *name, *tip; };
@@ -196,4 +196,4 @@ bool AnimationsView::add_like(QTreeWidgetItem* row) {
     return editor_.run("Add animation", [&](Batch& b) { b.duplicate("Animations", rowid); });
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

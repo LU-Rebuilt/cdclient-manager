@@ -8,7 +8,7 @@
 #include <limits>
 #include <stdexcept>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 DbManager::~DbManager() {
     close();
@@ -297,4 +297,4 @@ void DbManager::begin()    { exec("BEGIN;"); }
 void DbManager::commit()   { exec("COMMIT;"); }
 void DbManager::rollback() { exec("ROLLBACK;"); }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

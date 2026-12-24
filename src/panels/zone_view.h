@@ -8,7 +8,7 @@
 #include <QTreeWidget>
 #include <QWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // The zone from above: a dot for every object, the chosen ones on top.
 class ZoneMap : public QWidget {
@@ -76,4 +76,4 @@ private:
     ZoneMap* map_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

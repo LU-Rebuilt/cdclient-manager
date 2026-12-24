@@ -13,7 +13,7 @@
 #include <algorithm>
 #include <set>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 TableViewPanel::TableViewPanel(Editor& editor, Names& names, QWidget* parent)
     : QWidget(parent), editor_(editor), names_(names), db_(editor.db()) {
@@ -271,4 +271,4 @@ void TableViewPanel::context_menu(const QPoint& pos) {
     menu.exec(table_view_->viewport()->mapToGlobal(pos));
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

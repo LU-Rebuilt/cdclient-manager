@@ -7,7 +7,7 @@
 #include <QFileInfo>
 #include <QSettings>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 bool is_res_folder(const QString& folder) {
     return !folder.isEmpty() && !nif_viewer::foundFile(folder, "mesh").isEmpty() && !nif_viewer::foundFile(folder, "textures").isEmpty();
@@ -40,4 +40,4 @@ QImage read_dds(const QString& path) {
     }
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

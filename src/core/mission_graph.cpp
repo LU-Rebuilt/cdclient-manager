@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -162,4 +162,4 @@ MissionGraph read_missions(DbManager& db, Names& names) {
     return graph;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

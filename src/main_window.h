@@ -1,5 +1,5 @@
 #pragma once
-// main_window.h — Main application window for CDClient Manager.
+// main_window.h — Main application window for LU Resource Manager.
 
 #include "core/editor.h"
 #include "core/relations.h"
@@ -23,7 +23,7 @@
 
 class QUndoView;
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -74,4 +74,4 @@ private:
     QUndoView*   undo_view_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

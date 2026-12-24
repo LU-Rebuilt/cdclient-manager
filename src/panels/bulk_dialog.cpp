@@ -9,7 +9,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 using Kind = BulkOperation::Kind;
 
@@ -154,4 +154,4 @@ bool BulkDialog::apply() {
     return apply_bulk(editor_, plan_, QString("Change %1 in %2 rows").arg(QString::fromStdString(plan_.column)).arg(plan_.changes.size()));
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

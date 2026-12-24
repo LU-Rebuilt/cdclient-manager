@@ -11,7 +11,7 @@
 #include <QScrollArea>
 #include <functional>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 // MissionTasks.taskType, by what the tasks of 1.10.64 say and what their columns hold.
 struct TaskType {
@@ -111,4 +111,4 @@ private:
     std::vector<std::function<void()>> refresh_;  // show what is stored now
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

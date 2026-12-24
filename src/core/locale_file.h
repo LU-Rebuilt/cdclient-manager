@@ -11,7 +11,7 @@
 #include <QString>
 #include <QStringList>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class LocaleFile {
 public:
@@ -52,4 +52,4 @@ struct PhraseKind { const char *table, *suffix, *label; bool long_text; };
 const std::vector<PhraseKind>& phrase_kinds();
 QString phrase_id(const PhraseKind& kind, qlonglong key);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

@@ -12,7 +12,7 @@
 #include <memory>
 #include <set>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -662,4 +662,4 @@ int apply_merge(Batch& batch, const MergePlan& plan) {
     return changed;
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

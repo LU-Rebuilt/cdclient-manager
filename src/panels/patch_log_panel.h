@@ -16,7 +16,7 @@
 #include <QTextEdit>
 #include <QLabel>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class PatchLogPanel : public QWidget {
     Q_OBJECT
@@ -48,4 +48,4 @@ private:
     QLabel* status_label_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

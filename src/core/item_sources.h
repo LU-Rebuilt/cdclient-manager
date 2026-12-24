@@ -4,7 +4,7 @@
 
 #include "relations.h"
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 struct ItemSource {
     QString how;        // the group: "Smashing", "Shops", ...
@@ -32,4 +32,4 @@ std::vector<LootLine> loot_lines(DbManager& db, qlonglong matrix);
 // The other way round: what one roll of a loot matrix gives, and how likely, the likeliest first.
 std::vector<std::pair<qlonglong, double>> contents_of(DbManager& db, qlonglong matrix);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

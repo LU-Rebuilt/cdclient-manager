@@ -7,7 +7,7 @@
 #include <memory>
 #include <vector>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class ZipWriter {
 public:
@@ -39,4 +39,4 @@ private:
     std::vector<Place> places_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

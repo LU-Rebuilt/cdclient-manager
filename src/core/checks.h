@@ -6,7 +6,7 @@
 
 #include <set>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 ListRows find_missing_files(DbManager& db, Names& names);
 ListRows find_missing_icons(DbManager& db, Names& names);
@@ -23,4 +23,4 @@ std::set<qlonglong> obtainable(DbManager& db);
 std::set<QString> files_in(const QString& folder);
 QString normal_path(const QString& path);
 
-} // namespace cdclient_manager
+} // namespace resource_manager

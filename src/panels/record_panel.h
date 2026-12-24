@@ -23,7 +23,7 @@
 #include <QTreeWidget>
 #include <QWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class RecordPanel : public QWidget {
     Q_OBJECT
@@ -109,4 +109,4 @@ private:
     QPushButton *new_npc_, *duplicate_, *add_component_, *delete_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager

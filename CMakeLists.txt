@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
-project(cdclient-manager VERSION 1.0.0 LANGUAGES CXX DESCRIPTION "LEGO Universe CDClient database manager")
+project(resource-manager VERSION 1.0.0 LANGUAGES CXX DESCRIPTION "LEGO Universe client resource manager: database, game text and files")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -77,7 +77,7 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/embedded_schema.h
     "inline const size_t EMBEDDED_BEHAVIOR_SCHEMA_LEN = ${SCHEMA_BYTE_LEN};\n"
 )
 
-add_executable(cdclient_manager
+add_executable(resource_manager
     src/main.cpp
     src/main_window.cpp                         src/main_window.h
     # Core: database infrastructure
@@ -148,8 +148,8 @@ add_executable(cdclient_manager
     ${SKILL_EDITOR}/undo_commands.cpp          ${SKILL_EDITOR}/undo_commands.h
     ${SKILL_EDITOR}/zoomable_view.h
 )
-target_compile_definitions(cdclient_manager PRIVATE CDCLIENT_MANAGER_VERSION="${PROJECT_VERSION}-beta.1")
-target_link_libraries(cdclient_manager PRIVATE
+target_compile_definitions(resource_manager PRIVATE RESOURCE_MANAGER_VERSION="${PROJECT_VERSION}-beta.2")
+target_link_libraries(resource_manager PRIVATE
     qt_common
     gl_viewport
     lu_assets
@@ -160,7 +160,7 @@ target_link_libraries(cdclient_manager PRIVATE
     SQLite::SQLite3
     nlohmann_json::nlohmann_json
 )
-target_include_directories(cdclient_manager PRIVATE
+target_include_directories(resource_manager PRIVATE
     src               # for main_window.h and cross-subdir includes
     src/core
     src/panels
@@ -173,17 +173,17 @@ target_include_directories(cdclient_manager PRIVATE
     ${CMAKE_CURRENT_BINARY_DIR}   # for embedded_schema.h
 )
 
-add_custom_command(TARGET cdclient_manager POST_BUILD
+add_custom_command(TARGET resource_manager POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${SKILL_EDITOR}/behavior_schema.json
-        $<TARGET_FILE_DIR:cdclient_manager>/behavior_schema.json
+        $<TARGET_FILE_DIR:resource_manager>/behavior_schema.json
 )
 
 # Tests (off where this is a dependency)
 if(PROJECT_IS_TOP_LEVEL)
     enable_testing()
-    add_executable(cdclient_manager_tests
-        tests/cdclient_manager_tests.cpp
+    add_executable(resource_manager_tests
+        tests/resource_manager_tests.cpp
         src/core/db_manager.cpp
         src/core/schema_patcher.cpp
         src/core/sysdiagrams_decoder.cpp
@@ -234,7 +234,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
         src/loot/simulator_panel.cpp                src/loot/simulator_panel.h
     )
-    target_include_directories(cdclient_manager_tests PRIVATE src src/core ${NIF_VIEWER} ${GFX_EDITOR})
-    target_link_libraries(cdclient_manager_tests PRIVATE ZLIB::ZLIB gl_viewport lu_assets Qt6::Widgets Qt6::OpenGL SQLite::SQLite3)
-    add_test(NAME cdclient_manager_tests COMMAND cdclient_manager_tests)
+    target_include_directories(resource_manager_tests PRIVATE src src/core ${NIF_VIEWER} ${GFX_EDITOR})
+    target_link_libraries(resource_manager_tests PRIVATE ZLIB::ZLIB gl_viewport lu_assets Qt6::Widgets Qt6::OpenGL SQLite::SQLite3)
+    add_test(NAME resource_manager_tests COMMAND resource_manager_tests)
 endif()

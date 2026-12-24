@@ -7,7 +7,7 @@
 #include <QRegularExpression>
 #include <algorithm>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 namespace {
 
@@ -231,4 +231,4 @@ ListRows find_unobtainable(DbManager& db, Names& names) {
     });
 }
 
-} // namespace cdclient_manager
+} // namespace resource_manager

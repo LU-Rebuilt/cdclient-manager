@@ -10,7 +10,7 @@
 #include <QTreeWidget>
 #include <QWidget>
 
-namespace cdclient_manager {
+namespace resource_manager {
 
 class SimulatorPanel : public QWidget {
     Q_OBJECT
@@ -39,4 +39,4 @@ private:
     QTreeWidget* tree_;
 };
 
-} // namespace cdclient_manager
+} // namespace resource_manager
