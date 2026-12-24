@@ -169,6 +169,7 @@ QWidget* NpcDialog::role_page() {
     refresh_ = number(0, 10000000, 1800, "Seconds until it has new stock");
     auto* shop = new QFormLayout;
     shop->addRow(shop_);
+    matrix_->setSpecialValueText("a new list: fill it in the form");
     shop->addRow("Loot matrix", matrix_);
     shop->addRow("Price x", buy_);
     shop->addRow("Pays x", sell_);

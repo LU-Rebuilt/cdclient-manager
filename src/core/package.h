@@ -69,6 +69,7 @@ struct Unpacked {
     std::string base;
     QString base_text;
     std::vector<MergeSource> sources;
+    Touched touched;    // by any of them
     QStringList notes;  // what a package changes that is not in `mine`
 };
 Unpacked unpack(DbManager& mine, const LocaleFile* text, const std::vector<ModPackage>& packages, const QString& folder);

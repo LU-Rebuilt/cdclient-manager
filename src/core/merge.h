@@ -67,10 +67,15 @@ struct MergePlan {
     QStringList notes;  // what is not covered
 };
 
+// By table, the rows with one of these numbers in a column that is part of their key.
+struct TouchedRows { std::string column; std::set<qlonglong> numbers; bool all = false; };
+using Touched = std::map<std::string, TouchedRows>;
+
 // base: a path, or empty. text: the open game text, if it is to be compared as well, and
-// base_text the locale.xml it was made from, or empty. Throws DbError.
+// base_text the locale.xml it was made from, or empty. touched: what the sources change,
+// if that is known; nothing else is compared then. Throws DbError.
 MergePlan plan_merge(DbManager& mine, const std::string& base, const std::vector<MergeSource>& sources, const NewNumbers& numbers = {},
-                     const LocaleFile* text = nullptr, const QString& base_text = {});
+                     const LocaleFile* text = nullptr, const QString& base_text = {}, const Touched* touched = nullptr);
 
 // `given` and a number for each clash: the next one above that no database uses. The open
 // database, or else the first source, keeps its own.

@@ -1,4 +1,5 @@
 #include "form_panel.h"
+#include "core/goods.h"
 #include "outline_view.h"
 #include "picker.h"
 #include "core/client_files.h"
@@ -102,6 +103,7 @@ bool FormPanel::can_show(const std::string& kind_table, qlonglong key) const {
     if (kind_table != "Objects" || !rowid_of("Objects", "id", key)) return false;
     const Component item = component_of(db_, key, 11), smash = component_of(db_, key, 7);
     if ((item.id > 0 && rowid_of("ItemComponent", "id", item.id)) || (smash.id > 0 && rowid_of("DestructibleComponent", "id", smash.id))) return true;
+    if (const Component shop = component_of(db_, key, 16); shop.id > 0 && rowid_of("VendorComponent", "id", shop.id)) return true;
     for (int type : {30, 46})
         if (const Component car = component_of(db_, key, type); car.id > 0 && rowid_of("VehiclePhysics", "id", car.id)) return true;
     return false;
@@ -160,7 +162,12 @@ std::string FormPanel::layout_of_rows() const {
             if (skills > 0) list("ItemSetSkills", "SkillSetID", skills);
         }
     } else {
-        for (int type : {2, 7, 11, 30, 31, 46, 60, 63}) {
+        if (const Component shop = component_of(db_, key_, 16); shop.id > 0) {
+            const qlonglong matrix = db_.first("SELECT LootMatrixIndex FROM VendorComponent WHERE id=? LIMIT 1;", {shop.id}).toLongLong();
+            out += "|m" + std::to_string(matrix) + "u" + std::to_string(users_of_matrix(db_, matrix));
+            for (const Good& g : goods_of(db_, matrix)) out += "," + std::to_string(g.row) + (g.own ? "o" : "");
+        }
+        for (int type : {2, 7, 11, 16, 30, 31, 46, 60, 63}) {
             const Component c = component_of(db_, key_, type);
             out += "|c" + std::to_string(c.id) + "u" + std::to_string(c.users);
         }
@@ -184,6 +191,8 @@ void FormPanel::build() {
     static_cast<QVBoxLayout*>(page_->layout())->addStretch();
     built_ = layout_of_rows();
     setWidget(page_);
+    // Wide enough for its fields: what stands beside it can be narrower
+    setMinimumWidth(std::min(page_->minimumSizeHint().width() + verticalScrollBar()->sizeHint().width() + 2 * frameWidth(), 760));
     verticalScrollBar()->setValue(scroll);
 }
 
@@ -669,6 +678,66 @@ bool FormPanel::add_skill(qlonglong skill) {
 
 // ---- enemies and other things to smash --------------------------------------
 
+void FormPanel::build_shop() {
+    const Component shop = component_of(db_, key_, 16);
+    const auto row = shop.id > 0 ? rowid_of("VendorComponent", "id", shop.id) : std::nullopt;
+    if (!row) return;
+    auto at = [&](const char* column) { return Place{"VendorComponent", *row, column}; };
+    auto* form = group("Shop");
+    share_note(form, shop.registry, shop.users);
+    add(form, "Players pay", row_of({new QLabel("value ×"), line(at("buyScalar")), new QLabel("and get, value ×"), line(at("sellScalar"))}));
+    add(form, "New goods every", row_of({line(at("refreshTimeSeconds")), new QLabel("seconds")}));
+    const qlonglong matrix = stored(at("LootMatrixIndex")).toLongLong();
+    add(form, "Loot matrix", line(at("LootMatrixIndex"), "Its list of goods. All of it: see Loot & Vendors"));
+    const int users = matrix > 0 ? users_of_matrix(db_, matrix) : 0;
+    const bool there = matrix > 0 && db_.first("SELECT 1 FROM LootMatrixIndex WHERE LootMatrixIndex=?;", {matrix}).isValid();
+    if (!there || users > 1)
+        form->addRow(row_of({new QLabel(!there ? QString("It has no list of goods.") : QString("%1 others have this list too.").arg(users - 1)),
+                             button(there ? "Give this one its own copy" : "Make one", [this] { own_goods(); })}));
+    if (!there) return;
+    auto* list = new QTreeWidget;
+    list->setHeaderLabels({"Sells", "Number"});
+    list->setRootIsDecorated(false);
+    list->setFixedHeight(190);
+    list->header()->setStretchLastSection(false);
+    list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    connect(list, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) { emit open_record("Objects", item->data(1, Qt::DisplayRole).toLongLong()); });
+    for (const Good& g : goods_of(db_, matrix)) {
+        auto* item = new QTreeWidgetItem(list, {names_.name("Objects", g.item)});
+        item->setData(1, Qt::DisplayRole, g.item);
+        item->setData(0, Qt::UserRole, static_cast<qlonglong>(g.row));
+        item->setData(1, Qt::UserRole, g.own && users < 2);
+        if (!g.own) item->setToolTip(0, "In a table of loot that others use too: change it in Loot & Vendors");
+    }
+    form->addRow(list);
+    auto* remove = button("Remove", [this, list] {
+        if (const auto* item = list->currentItem()) editor_.remove("LootTable", {item->data(0, Qt::UserRole).toLongLong()});
+    });
+    remove->setEnabled(false);
+    connect(list, &QTreeWidget::currentItemChanged, remove, [remove](QTreeWidgetItem* item) { remove->setEnabled(item && item->data(1, Qt::UserRole).toBool()); });
+    remove->setToolTip("Only for goods in a table of loot that nothing else uses");
+    form->addRow(row_of({button("Add item…", [this] {
+                             if (const auto item = pick(this, names_, "Objects", "id")) add_good(*item);
+                         }), remove}));
+}
+
+bool FormPanel::own_goods() {
+    const Component shop = component_of(db_, key_, 16);
+    const auto row = rowid_of("VendorComponent", "id", shop.id);
+    if (!row) return false;
+    return editor_.run("Own list of goods", [&](Batch& b) {
+        const qlonglong was = stored({"VendorComponent", *row, "LootMatrixIndex"}).toLongLong();
+        b.set("VendorComponent", *row, "LootMatrixIndex", new_goods(b, was));
+    });
+}
+
+bool FormPanel::add_good(qlonglong item) {
+    const Component shop = component_of(db_, key_, 16);
+    const auto row = rowid_of("VendorComponent", "id", shop.id);
+    if (!row) return false;
+    return editor_.run("Add goods", [&](Batch& b) { resource_manager::add_good(b, stored({"VendorComponent", *row, "LootMatrixIndex"}).toLongLong(), item); });
+}
+
 void FormPanel::build_enemy() {
     const auto object = rowid_of("Objects", "id", key_);
     const Component smash = component_of(db_, key_, 7), fight = component_of(db_, key_, 60), move = component_of(db_, key_, 31);
@@ -679,6 +748,7 @@ void FormPanel::build_enemy() {
         add(form, "Name", text(phrase_kind("Objects", "name"), key_));
         add(form, "Name in the database", line({"Objects", *object, "name"}));
         build_vehicle();
+        build_shop();
         return;
     }
     auto at = [&](const char* column) { return Place{"DestructibleComponent", *row, column}; };
@@ -702,6 +772,7 @@ void FormPanel::build_enemy() {
     add(form, "Order as a target", line(at("attack_priority"), "For skills that choose by it: the lowest number first. Most have 1"));
 
     build_vehicle();
+    build_shop();
     const auto ai = fight.id > 0 ? rowid_of("BaseCombatAIComponent", "id", fight.id) : std::nullopt;
     if (ai) {
         auto ai_at = [&](const char* column) { return Place{"BaseCombatAIComponent", *ai, column}; };

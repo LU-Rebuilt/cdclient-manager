@@ -17,6 +17,7 @@
 #include "netdevil/common/ldf/ldf_reader.h"
 #include "netdevil/zone/lvl/lvl_reader.h"
 #include "netdevil/zone/lvl/lvl_writer.h"
+#include "goods.h"
 #include "item_sources.h"
 #include "lists.h"
 #include "mission_graph.h"
@@ -424,6 +425,12 @@ static void test_package() {
         QDir().mkpath(dir.filePath(folder));
         const Unpacked u = unpack(db, nullptr, {read}, dir.filePath(folder));
         MergePlan plan = plan_merge(db, u.base, u.sources);
+        {   // Reading only what the package touches finds the same
+            const MergePlan quick = plan_merge(db, u.base, u.sources, {}, nullptr, {}, &u.touched);
+            CHECK(quick.items.size() == plan.items.size() && quick.clashes.size() == plan.clashes.size());
+            for (size_t i = 0; i < std::min(quick.items.size(), plan.items.size()); ++i)
+                CHECK(quick.items[i].table == plan.items[i].table && quick.items[i].key == plan.items[i].key && quick.items[i].column == plan.items[i].column && quick.items[i].choice == plan.items[i].choice);
+        }
         if (renumber) plan = plan_merge(db, u.base, u.sources, new_numbers(db, u.sources, plan.clashes));
         CHECK(editor.run("Merge", [&](Batch& b) { apply_merge(b, plan); }));
         plan.notes << u.notes;
@@ -1559,6 +1566,20 @@ static void test_records(const QString& path) {
         std::printf("  %s\n", qPrintable(top->text(0)));
     }
     std::printf("%d broken references\n", problems);
+    // The one just made comes first
+    {
+        const std::string backup = dir.filePath("checks.sqlite").toStdString();
+        db.copy_to(backup);
+        review.set_backup(backup);
+        review.check_references();
+        CHECK(!review.tree()->topLevelItem(0)->text(0).endsWith("new"));
+        CHECK(editor.set("ObjectSkills", one(db, "SELECT max(rowid) FROM ObjectSkills").toLongLong(), "skillID", 7654321));
+        review.check_references();
+        auto* top = review.tree()->topLevelItem(0);
+        CHECK(top->text(0).startsWith("ObjectSkills.skillID") && top->text(0).endsWith(", 1 new") && top->child(0)->text(1) == "7654321" && top->child(0)->text(0).endsWith("(new)"));
+        CHECK(!review.tree()->topLevelItem(1)->text(0).endsWith("new"));
+        undo.undo();
+    }
 }
 
 static void test_chances() {
@@ -1681,7 +1702,7 @@ static void test_npc(const char* path) {
     plan.server_script = "scripts\\test.lua";
     CHECK(panel.add_npc(plan));
     const std::string id = std::to_string(panel.current());
-    CHECK(id == std::to_string(one(before, "SELECT max(id)+1 FROM Objects").toLongLong()));
+    CHECK(id == std::to_string(free_number(before, "Objects", "id")) && panel.current() < 1000000);  // not after the few far above all others
     CHECK(one(db, "SELECT group_concat(component_type) FROM (SELECT component_type FROM ComponentsRegistry WHERE id=" + id + " ORDER BY 1)") == "2,3,5,7,9,16,17,35,73");
     // Every component has its row
     for (const auto& [type, table] : {std::pair(2, "RenderComponent"), {3, "PhysicsComponent"}, {5, "ScriptComponent"}, {7, "DestructibleComponent"}, {16, "VendorComponent"},
@@ -1694,6 +1715,31 @@ static void test_npc(const char* path) {
     CHECK(copy_looks(db, panel.current(), again) && again.wears == plan.wears && again.chest == plan.chest && again.mouth == plan.mouth);
     undo.undo();
     CHECK(compare(db, original).empty());
+    // A shop with goods of its own, filled in the form
+    {
+        NpcPlan seller;
+        seller.name = "Seller";
+        seller.shop = NpcPlan::Shop{};
+        CHECK(panel.add_npc(seller));
+        FormPanel* form = panel.form();
+        const std::string mine = "SELECT LootMatrixIndex FROM VendorComponent WHERE id=(SELECT component_id FROM ComponentsRegistry WHERE component_type=16 AND id=" + std::to_string(panel.current()) + ")";
+        const qlonglong matrix = one(db, mine).toLongLong();
+        CHECK(matrix == free_number(before, "LootMatrixIndex", "LootMatrixIndex") && goods_of(db, matrix).empty() && users_of_matrix(db, matrix) == 1);
+        CHECK(form->add_good(6086) && form->add_good(1727) && !form->add_good(1727));
+        const auto goods = goods_of(db, matrix);
+        CHECK(goods.size() == 2 && goods[0].own && goods[1].own && goods[0].item == 6086);
+        CHECK(one(db, "SELECT count(*)=1 AND min(minToDrop)=1 AND min(maxToDrop)=0 FROM LootMatrix WHERE LootMatrixIndex=" + std::to_string(matrix)) == "1");
+        CHECK(one(db, "SELECT count(*)=count(DISTINCT id) FROM LootTable") == "1" && one(db, "SELECT count(*)=count(DISTINCT id) FROM LootMatrix") == "1");
+        // The list of another shop is not touched: it gets a copy first
+        const qlonglong theirs = one(db, "SELECT LootMatrixIndex FROM VendorComponent WHERE LootMatrixIndex IN (SELECT LootMatrixIndex FROM LootMatrix) GROUP BY 1 HAVING count(*)>1 LIMIT 1").toLongLong();
+        const size_t had = goods_of(db, theirs).size();
+        CHECK(theirs > 0 && had > 0 && editor.run("x", [&](Batch& b) { b.set("VendorComponent", one(db, "SELECT max(rowid) FROM VendorComponent").toLongLong(), "LootMatrixIndex", theirs); }));
+        CHECK(users_of_matrix(db, theirs) > 2 && form->own_goods());
+        const qlonglong copy = one(db, mine).toLongLong();
+        CHECK(copy != theirs && copy != matrix && goods_of(db, copy).size() == had && form->add_good(6086) && goods_of(db, copy).size() == had + 1 && goods_of(db, theirs).size() == had);
+        while (undo.canUndo()) undo.undo();
+        CHECK(compare(db, original).empty());
+    }
     // One mistake, and nothing is written.
     plan.missions.push_back({99999999});
     CHECK(!panel.add_npc(plan) && compare(db, original).empty());

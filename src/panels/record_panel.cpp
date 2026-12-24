@@ -1,4 +1,5 @@
 #include "record_panel.h"
+#include "core/goods.h"
 #include "npc_dialog.h"
 #include "picker.h"
 
@@ -563,19 +564,7 @@ static qlonglong copy_component(Batch& b, const ComponentType& c, const QVariant
     return id;
 }
 
-qlonglong RecordPanel::free_key() const {
-    // A few objects have numbers far above all others; go on from where the others end.
-    const std::string key = DbManager::quoted(kind().key);
-    qlonglong end = 0;
-    bool done = false;
-    db_.query("SELECT DISTINCT " + key + " FROM " + DbManager::quoted(kind().table) + " WHERE " + key + " > 0 ORDER BY 1;",
-              [&](sqlite3_stmt* s) {
-                  const qlonglong k = sqlite3_column_int64(s, 0);
-                  done |= end > 0 && k - end > 5000;
-                  if (!done) end = k;
-              });
-    return end + 1;
-}
+qlonglong RecordPanel::free_key() const { return free_number(db_, kind().table, kind().key); }
 
 bool RecordPanel::duplicate(qlonglong new_key, bool own_components) {
     const Kind& k = kind();

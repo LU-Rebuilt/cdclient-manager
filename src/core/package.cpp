@@ -390,6 +390,10 @@ Unpacked unpack(DbManager& mine, const LocaleFile* text, const std::vector<ModPa
                     continue;
                 }
             }
+            TouchedRows& rows = out.touched[r.table];
+            if (rows.column.empty()) rows.column = r.key.front().first;
+            if (r.key.front().first == rows.column && r.key.front().second.typeId() == QMetaType::LongLong) rows.numbers.insert(r.key.front().second.toLongLong());
+            else rows.all = true;
             list.push_back(std::move(r));
         }
         if (!left_out.isEmpty()) out.notes << QString("%1 changes tables or columns this database does not have; they are left out: %2").arg(p.name, left_out.join(", "));

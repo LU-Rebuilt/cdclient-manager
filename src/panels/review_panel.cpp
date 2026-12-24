@@ -3,6 +3,9 @@
 #include "core/client_mods.h"
 #include "core/server_migration.h"
 
+#include <algorithm>
+#include <map>
+#include <optional>
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -353,19 +356,54 @@ void ReviewPanel::check_references() {
     server_->setEnabled(false);
     apply_->hide();
     tree_->setHeaderLabels({"Where", "Value", "Row"});
-    int total = 0;
+    // The game's own data has thousands of these, so what is new since the backup comes first
+    std::optional<DbManager> old;
+    if (!backup_.empty() && QFileInfo::exists(QString::fromStdString(backup_)))
+        try {
+            old.emplace();
+            old->open(backup_, false);
+        } catch (const DbError&) { old.reset(); }
+    int total = 0, fresh = 0;
+    std::vector<QTreeWidgetItem*> tops;
+    using Line = std::array<QVariant, 3>;  // rowid, value, first column
     auto report = [&](const QString& title, const std::string& table, const std::string& sql) {
-        std::vector<std::array<QVariant, 3>> rows;  // rowid, value, first column
+        std::vector<Line> rows;
         try {
             db_.query(sql, [&](sqlite3_stmt* s) { rows.push_back({db_.value(s, 0), db_.value(s, 1), db_.value(s, 2)}); });
         } catch (const DbError&) { return; }  // a version without that table or column
         if (rows.empty()) return;
+        std::map<QString, int> before;
+        const auto name = [](const Line& l) { return shown(l[1]) + QChar(0x1f) + shown(l[2]); };
+        if (old)
+            try {
+                old->query(sql, [&](sqlite3_stmt* s) { ++before[name({QVariant(), old->value(s, 1), old->value(s, 2)})]; });
+            } catch (const DbError&) {}
+        std::vector<bool> is_new;
+        for (const Line& l : rows) {
+            const auto it = before.find(name(l));
+            is_new.push_back(old && (it == before.end() || it->second-- <= 0));
+        }
+        const int count = static_cast<int>(std::count(is_new.begin(), is_new.end(), true));
         total += static_cast<int>(rows.size());
-        auto* top = new QTreeWidgetItem(tree_, {QString("%1: %2 rows").arg(title).arg(rows.size())});
-        for (const auto& [rowid, value, first] : rows) {
-            auto* item = new QTreeWidgetItem(top, {QString::fromStdString(table), shown(value), shown(first)});
-            item->setData(0, Qt::UserRole, QString::fromStdString(table));
-            item->setData(0, Qt::UserRole + 1, rowid);
+        fresh += count;
+        auto* top = new QTreeWidgetItem({QString("%1: %2 rows").arg(title).arg(rows.size()) + (count ? QString(", %1 new").arg(count) : QString())});
+        if (count) tree_->insertTopLevelItem(static_cast<int>(std::count_if(tops.begin(), tops.end(), [](const auto* t) { return t->data(0, Qt::UserRole + 2).toBool(); })), top);
+        else tree_->addTopLevelItem(top);
+        top->setData(0, Qt::UserRole + 2, count > 0);
+        tops.push_back(top);
+        QFont bold = tree_->font();
+        bold.setBold(true);
+        for (const bool wanted : {true, false})
+            for (size_t i = 0; i < rows.size(); ++i) {
+                if (is_new[i] != wanted) continue;
+                auto* item = new QTreeWidgetItem(top, {QString::fromStdString(table) + (wanted ? "  (new)" : ""), shown(rows[i][1]), shown(rows[i][2])});
+                item->setData(0, Qt::UserRole, QString::fromStdString(table));
+                item->setData(0, Qt::UserRole + 1, rows[i][0]);
+                if (wanted) item->setFont(0, bold);
+            }
+        if (count) {
+            top->setFont(0, bold);
+            top->setExpanded(true);
         }
     };
     for (const Relation& r : relations()) {
@@ -385,7 +423,9 @@ void ReviewPanel::check_references() {
                " AND component_id > 0 AND component_id NOT IN (SELECT " + DbManager::quoted(c.key) + " FROM " + DbManager::quoted(c.table) +
                " WHERE " + DbManager::quoted(c.key) + " IS NOT NULL);");
     }
-    title_->setText(QString("%1 references lead nowhere. The original game data has many of these too; double-click one to go to it.").arg(total));
+    title_->setText((old ? fresh ? QString("%1 references lead nowhere since your changes; they come first. %2 more did before.").arg(fresh).arg(total - fresh)
+                                 : QString("Your changes left no reference that leads nowhere. %1 did before them, most of them in the game's own data.").arg(total)
+                         : QString("%1 references lead nowhere. The original game data has many of these too.").arg(total)) + " Double-click one to go to it.");
 }
 
 } // namespace resource_manager

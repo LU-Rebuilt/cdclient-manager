@@ -79,7 +79,7 @@ QString text_of(const Row& row, const std::vector<size_t>& columns) {
 }
 
 // Rows with the columns of the open database; one that is missing stays NULL.
-Table read_table(DbManager& db, const std::string& name, const std::vector<std::string>& columns, const std::vector<size_t>& key, const Numbers* numbers) {
+Table read_table(DbManager& db, const std::string& name, const std::vector<std::string>& columns, const std::vector<size_t>& key, const Numbers* numbers, const std::string& only) {
     Table t;
     t.there = db.has_table(name);
     if (!t.there) return t;
@@ -89,7 +89,7 @@ Table read_table(DbManager& db, const std::string& name, const std::vector<std::
         t.has.push_back(std::find(own.begin(), own.end(), c) != own.end());
         list += (list.empty() ? "" : ", ") + (t.has.back() ? DbManager::quoted(c) : std::string("NULL"));
     }
-    db.query("SELECT " + list + " FROM " + DbManager::quoted(name) + ";", [&](sqlite3_stmt* s) {
+    db.query("SELECT " + list + " FROM " + DbManager::quoted(name) + only + ";", [&](sqlite3_stmt* s) {
         Row row;
         row.reserve(columns.size());
         for (size_t i = 0; i < columns.size(); ++i) row.push_back(db.value(s, static_cast<int>(i)));
@@ -231,7 +231,7 @@ void plan_text(MergePlan& plan, const LocaleFile& mine, const QString& base_path
 } // namespace
 
 MergePlan plan_merge(DbManager& mine, const std::string& base_path, const std::vector<MergeSource>& sources, const NewNumbers& new_ones, const LocaleFile* open_text,
-                     const QString& base_text) {
+                     const QString& base_text, const Touched* touched) {
     MergePlan plan;
     const bool with_base = !base_path.empty();
     std::unique_ptr<DbManager> base = with_base ? opened(base_path) : nullptr;
@@ -265,6 +265,19 @@ MergePlan plan_merge(DbManager& mine, const std::string& base_path, const std::v
     }
 
     for (const auto& [name, columns] : columns_of) {
+        std::string only;
+        if (touched) {
+            const auto rows = touched->find(name);
+            if (rows == touched->end()) continue;
+            const std::set<qlonglong>& n = rows->second.numbers;
+            if (!rows->second.all && n.size() < 20000) {
+                only = " WHERE " + DbManager::quoted(rows->second.column) + " IN (";
+                for (qlonglong k : n) only += std::to_string(k) + ",";
+                for (const auto& [from, to] : new_ones) only += std::to_string(to) + ",";  // what the open database has there
+                only.back() = ')';
+                only += " ORDER BY rowid";
+            }
+        }
         const TableKey* known = table_key(name);
         std::vector<size_t> key, every(columns.size());
         for (size_t i = 0; i < columns.size(); ++i) every[i] = i;
@@ -280,10 +293,10 @@ MergePlan plan_merge(DbManager& mine, const std::string& base_path, const std::v
         Table here, before;
         std::vector<Table> theirs;
         auto read = [&] {
-            here = read_table(mine, name, columns, key, nullptr);
-            before = with_base ? read_table(*base, name, columns, key, nullptr) : Table();
+            here = read_table(mine, name, columns, key, nullptr, only);
+            before = with_base ? read_table(*base, name, columns, key, nullptr, only) : Table();
             theirs.clear();
-            for (size_t i = 0; i < others.size(); ++i) theirs.push_back(read_table(*others[i], name, columns, key, &numbers[i]));
+            for (size_t i = 0; i < others.size(); ++i) theirs.push_back(read_table(*others[i], name, columns, key, &numbers[i], only));
         };
         if (!key.empty()) read();
         const auto missing_key = [&](const Table& t) { return t.there && std::any_of(key.begin(), key.end(), [&](size_t i) { return !t.has[i]; }); };

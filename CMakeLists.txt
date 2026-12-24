@@ -93,6 +93,7 @@ add_executable(resource_manager
     src/core/lists.cpp                          src/core/lists.h
     src/core/checks.cpp                         src/core/checks.h
     src/core/npc.cpp                            src/core/npc.h
+    src/core/goods.cpp                          src/core/goods.h
     src/core/minifig.cpp                        src/core/minifig.h
     src/core/item_sources.cpp                   src/core/item_sources.h
     src/core/loot_run.cpp                       src/core/loot_run.h
@@ -207,6 +208,7 @@ if(PROJECT_IS_TOP_LEVEL)
         ${GFX_EDITOR}/movie_view.cpp            ${GFX_EDITOR}/movie_view.h
         ${GFX_EDITOR}/document.cpp              ${GFX_EDITOR}/document.h
         src/core/npc.cpp
+        src/core/goods.cpp
         src/core/minifig.cpp
         src/panels/npc_dialog.cpp                   src/panels/npc_dialog.h
         src/core/item_sources.cpp

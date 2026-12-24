@@ -41,6 +41,9 @@ public:
     // Enemies: a component they lack, with a row like that of most enemies
     bool add_combat();
     bool add_wander();
+    // Shops
+    bool own_goods();  // a list no other shop has
+    bool add_good(qlonglong item);
     // Item sets
     bool add_piece(qlonglong item);
     bool remove_piece(qlonglong item);
@@ -73,6 +76,7 @@ private:
     void build_zone();
     void build_car_part(int64_t registry, qlonglong id, int users);
     void build_vehicle();
+    void build_shop();
     QWidget* best_items(const Place& matrix);
     std::vector<qlonglong> pieces() const;
     void share_note(QFormLayout* form, int64_t registry, int users);

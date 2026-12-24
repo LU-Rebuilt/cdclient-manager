@@ -1,4 +1,5 @@
 #include "loot_panel.h"
+#include "core/goods.h"
 #include "panels/picker.h"
 
 #include <QVBoxLayout>
@@ -474,6 +475,8 @@ void LootPanel::on_add_matrix() {
     }
     if (!editor_.insert("LootMatrixIndex", {{"LootMatrixIndex", idx}, {"inNpcEditor", 0}})) return;
     populate_matrix_list();
+    for (int i = 0; i < matrix_list_->topLevelItemCount(); ++i)
+        if (matrix_list_->topLevelItem(i)->data(0, Qt::UserRole).toInt() == idx) matrix_list_->setCurrentItem(matrix_list_->topLevelItem(i));
     emit status_message(QString("Created LootMatrixIndex %1").arg(idx));
 }
 
@@ -503,16 +506,20 @@ void LootPanel::on_remove_matrix() {
 void LootPanel::on_add_matrix_row() {
     if (current_matrix_index_ < 0 || !db_.is_open()) return;
     bool ok;
+    const int fresh = static_cast<int>(free_number(db_, "LootTableIndex", "LootTableIndex"));
     int lti = QInputDialog::getInt(this, "Add LootMatrix Row",
-        "LootTableIndex:", 1, 1, 99999, 1, &ok);
+        QString("LootTableIndex (%1 is a new, empty table):").arg(fresh), fresh, 1, 99999, 1, &ok);
     if (!ok) return;
     int rti = QInputDialog::getInt(this, "Add LootMatrix Row",
         "RarityTableIndex:", 1, 1, 99999, 1, &ok);
     if (!ok) return;
 
-    if (!editor_.insert("LootMatrix", {{"LootMatrixIndex", current_matrix_index_}, {"LootTableIndex", lti},
-                                       {"RarityTableIndex", rti}, {"percent", 1.0}, {"minToDrop", 1},
-                                       {"maxToDrop", 1}, {"id", 0}, {"flagID", 0}})) return;
+    const bool there = db_.first("SELECT 1 FROM LootTableIndex WHERE LootTableIndex=?;", {lti}).isValid();
+    if (!editor_.run("Add to LootMatrix", [&](Batch& b) {
+            if (!there) b.insert("LootTableIndex", {{"LootTableIndex", lti}});
+            b.insert("LootMatrix", {{"LootMatrixIndex", current_matrix_index_}, {"LootTableIndex", lti}, {"RarityTableIndex", rti}, {"percent", 1.0}, {"minToDrop", 1},
+                                    {"maxToDrop", 1}, {"id", free_number(db_, "LootMatrix", "id")}});
+        })) return;
     populate_matrix_rows(current_matrix_index_);
     emit status_message(QString("Added LootMatrix row LTI=%1 RTI=%2").arg(lti).arg(rti));
 }
@@ -534,7 +541,7 @@ void LootPanel::on_add_loot_item() {
     if (!chosen) return;
     const int lot = static_cast<int>(*chosen);
     if (!editor_.insert("LootTable", {{"itemid", lot}, {"LootTableIndex", current_loot_table_index_},
-                                      {"id", 0}, {"MissionDrop", 0}, {"sortPriority", 0}})) return;
+                                      {"id", free_number(db_, "LootTable", "id")}, {"MissionDrop", 0}, {"sortPriority", 0}})) return;
     populate_loot_table(current_loot_table_index_);
     emit status_message(QString("Added LOT %1 to LootTable %2").arg(lot).arg(current_loot_table_index_));
 }

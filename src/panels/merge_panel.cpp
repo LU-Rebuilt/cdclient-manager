@@ -347,7 +347,7 @@ bool MergePanel::compare() {
             unpacked_ = std::make_unique<QTemporaryDir>();
             const Unpacked u = unpack(db_, &names_.locale(), packages, unpacked_->path());
             compared_ = u.sources;
-            plan_ = plan_merge(db_, u.base, compared_, numbers_, &names_.locale(), u.base_text);
+            plan_ = plan_merge(db_, u.base, compared_, numbers_, &names_.locale(), u.base_text, &u.touched);
             plan_.notes = u.notes + plan_.notes;
             for (size_t i = 0; i < packages_.size(); ++i)
                 if (packages_[i] && !packages_[i]->refused.isEmpty()) plan_.notes << QString("%1 has files that do not go into a client: %2").arg(sources_[i].name, packages_[i]->refused.mid(0, 4).join("; ") + (packages_[i]->refused.size() > 4 ? "; …" : ""));

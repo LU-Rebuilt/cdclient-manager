@@ -1,4 +1,5 @@
 #include "npc.h"
+#include "goods.h"
 
 #include <algorithm>
 
@@ -24,7 +25,7 @@ qlonglong free_id(DbManager& db, const char* table) {
 qlonglong create_npc(Batch& b, const NpcPlan& plan) {
     if (plan.name.trimmed().isEmpty()) throw DbError("The NPC needs a name");
     DbManager& db = b.db;
-    const qlonglong lot = free_id(db, "Objects");
+    const qlonglong lot = free_number(db, "Objects", "id");
     const QVariant none;
     const bool texts = b.locale && !b.locale->languages().isEmpty();
 
@@ -87,7 +88,7 @@ qlonglong create_npc(Batch& b, const NpcPlan& plan) {
     if (plan.shop) {
         const qlonglong shop = free_id(db, "VendorComponent");
         insert(b, "VendorComponent", {{"id", shop}, {"buyScalar", plan.shop->buy}, {"sellScalar", plan.shop->sell},
-                                      {"refreshTimeSeconds", static_cast<double>(plan.shop->refresh_seconds)}, {"LootMatrixIndex", plan.shop->loot_matrix}});
+                                      {"refreshTimeSeconds", static_cast<double>(plan.shop->refresh_seconds)}, {"LootMatrixIndex", plan.shop->loot_matrix > 0 ? plan.shop->loot_matrix : new_goods(b)}});
         component(16, shop);
     }
     if (!plan.missions.empty()) {

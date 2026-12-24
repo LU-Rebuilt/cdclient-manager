@@ -22,14 +22,14 @@ struct NpcPlan : MinifigLook {
     bool smashable = false;
     std::vector<qlonglong> skills;
 
-    struct Shop { qlonglong loot_matrix; double buy = 1, sell = 0.1; int refresh_seconds = 1800; };
+    struct Shop { qlonglong loot_matrix = 0; double buy = 1, sell = 0.1; int refresh_seconds = 1800; };  // 0: a new, empty list of goods
     std::optional<Shop> shop;
     struct Mission { qlonglong id; bool offers = true, accepts = true; };
     std::vector<Mission> missions;
     QString server_script, client_script;
 };
 
-// Returns the new object's number, the lowest above all others. Throws DbError.
+// Returns the new object's number: free_number(). Throws DbError.
 qlonglong create_npc(Batch& batch, const NpcPlan& plan);
 
 } // namespace resource_manager
