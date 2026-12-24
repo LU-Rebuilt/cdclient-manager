@@ -20,6 +20,7 @@
 #include "panels/record_panel.h"
 #include "panels/merge_panel.h"
 #include "panels/review_panel.h"
+#include "nif_gl_widget.h"
 #include "panels/table_view_panel.h"
 
 #include "loot/loot_panel.h"
@@ -1348,6 +1349,77 @@ static void test_zone(const char* path, const char* res) {
     CHECK(read > 25);
 }
 
+static void test_animations(const char* path, const char* res) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("a.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    if (res) {
+        QCoreApplication::setOrganizationName("tests");
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, dir.path());
+        remember_res_folder(res);
+    }
+    DbManager db;
+    db.open(copy);
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    // Someone with group 34, a guard with a spear
+    const qlonglong guard = db.first("SELECT c.id FROM ComponentsRegistry c JOIN RenderComponent r ON r.id=c.component_id WHERE c.component_type=2 AND r.animationGroupIDs='34'"
+                                     " AND r.render_asset LIKE '%mf_%' ORDER BY c.id LIMIT 1;").toLongLong();
+    CHECK(guard > 0 && animation_groups(db, guard) == std::vector<qlonglong>{34} && animation_groups(db, -5).empty());
+    AnimationsView view(editor, names);
+    view.show_object(guard);
+    CHECK(view.tree()->topLevelItemCount() == 1);
+    auto* group = view.tree()->topLevelItem(0);
+    const int rows = db.first("SELECT COUNT(*) FROM Animations WHERE animationGroupID=34;").toInt();
+    CHECK(group->childCount() == rows && rows > 5 && undo.count() == 0);
+    if (res) {
+        int played = 0;
+        for (int i = 0; i < rows; ++i) {
+            played += view.preview()->play_named(group->child(i)->text(1));
+            // The camera is on the model, wherever the animation has it
+            auto* gl = view.preview()->findChild<nif_viewer::NifGLWidget*>();
+            float low[3], high[3];
+            gl->computeVisibleBounds(low, high);
+            const auto& at = gl->camera();
+            for (const auto& [k, center] : {std::pair(0, at.centerX), {1, at.centerY}, {2, at.centerZ}}) CHECK(center > low[k] - 2 && center < high[k] + 2);
+        }
+        std::printf("  object %lld: %d of %d animations play, %d in the model's list\n", guard, played, rows, view.preview()->animations());
+        CHECK(played == rows && !view.preview()->play_named("no_such") && view.preview()->message().contains("no animation"));
+    }
+    // Two rows for "idle" of the same weight
+    int idle = 0;
+    for (int i = 0; i < rows; ++i) idle += group->child(i)->text(0) == "idle" && group->child(i)->text(8) == "50 %";
+    CHECK(idle == 2);
+    // Group 2024 and then 2025: what both have comes from the first
+    const qlonglong two = db.first("SELECT c.id FROM ComponentsRegistry c JOIN RenderComponent r ON r.id=c.component_id WHERE c.component_type=2 AND r.animationGroupIDs='2024,2025' LIMIT 1;").toLongLong();
+    AnimationsView both(editor, names);
+    both.show_object(two);
+    CHECK(both.tree()->topLevelItemCount() == 2);
+    std::set<QString> first;
+    for (int i = 0; i < both.tree()->topLevelItem(0)->childCount(); ++i)
+        if (auto* item = both.tree()->topLevelItem(0)->child(i); item->text(3).toDouble() > 0) first.insert(item->text(0).toLower());
+    for (int i = 0; i < both.tree()->topLevelItem(0)->childCount(); ++i)
+        if (auto* item = both.tree()->topLevelItem(0)->child(i); item->text(3).toDouble() == 0) first.erase(item->text(0).toLower());
+    int unused = 0;
+    for (int i = 0; i < both.tree()->topLevelItem(1)->childCount(); ++i) {
+        auto* item = both.tree()->topLevelItem(1)->child(i);
+        CHECK((item->text(8) == "not used") == first.contains(item->text(0).toLower()));
+        unused += item->text(8) == "not used";
+    }
+    std::printf("  object %lld: %d rows of the second group are not used\n", two, unused);
+    group->child(0)->setText(2, "0.25");
+    CHECK(undo.count() == 1 && std::abs(db.first("SELECT chance_to_play FROM Animations WHERE rowid=?;", {group->child(0)->data(0, Qt::UserRole)}).toDouble() - 0.25) < 1e-6);
+    CHECK(view.add_like(group->child(1)) && !view.add_like(group));
+    view.show_object(guard);
+    CHECK(view.tree()->topLevelItem(0)->childCount() == rows + 1);
+    undo.undo();
+    undo.undo();
+    CHECK(compare(db, original).empty());
+}
+
 static void test_levels(const char* path) {
     QTemporaryDir dir;
     const std::string copy = dir.filePath("levels.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
@@ -1616,6 +1688,7 @@ int main(int argc, char** argv) {
         test_activity(argv[1]);
         test_property(argv[1]);
         test_zone(argv[1], argc > 2 ? argv[2] : nullptr);
+        test_animations(argv[1], argc > 2 ? argv[2] : nullptr);
         test_levels(argv[1]);
         test_loot_run(argv[1]);
         test_bulk_lists(argv[1]);

@@ -7,8 +7,11 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QMessageBox>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <array>
+#include <cmath>
 
 namespace cdclient_manager {
 
@@ -130,8 +133,13 @@ void PreviewView::show_model(const QString& file, const MinifigLook* look) {
             if (look)
                 if (const QStringList missing = dress_minifig(*gl_, db_, res_folder(db_.path()), *look); !missing.isEmpty())
                     message_->setText((message_->text() + "\nNot shown: " + missing.join(", ")).trimmed());
-            if (same) gl_->camera() = camera;  // another shirt on the same one: seen from where it was
-            else gl_->fitToVisible();
+            if (same) {  // another shirt on the same one: seen from where it was
+                gl_->camera() = camera;
+                start(nullptr, 0);
+            } else {
+                gl_->fitToVisible();
+                seen_ = middle();
+            }
         }
     } catch (const std::exception& e) {
         message_->setText(message_->text() + "\nNot shown: " + QString::fromUtf8(e.what()));
@@ -148,19 +156,82 @@ void PreviewView::show_model(const QString& file, const MinifigLook* look) {
     for (const auto& a : list_) animation_->addItem(a.name);
 }
 
+std::array<float, 3> PreviewView::middle(float* size) const {
+    std::array<float, 3> low{}, high{}, out{};
+    gl_->computeVisibleBounds(low.data(), high.data());
+    for (size_t k = 0; k < 3; ++k) {
+        out[k] = (low[k] + high[k]) / 2;
+        if (size) *size = std::max(*size, high[k] - low[k]);
+    }
+    return out;
+}
+
+// A model can rest far from where its animations have it: minifigs rest above the ground.
+void PreviewView::start(const lu::assets::NifFile* kf, size_t sequence) {
+    if (kf) gl_->animation()->play(*kf, sequence);
+    else gl_->animation()->stop();
+    gl_->setTime(0);
+    float size = 0, moved = 0;
+    const auto now = middle(&size);
+    for (size_t k = 0; k < 3; ++k) moved = std::max(moved, std::abs(now[k] - seen_[k]));
+    if (moved <= size / 4) return;
+    auto& camera = gl_->camera();
+    camera.centerX += now[0] - seen_[0];
+    camera.centerY += now[1] - seen_[1];
+    camera.centerZ += now[2] - seen_[2];
+    seen_ = now;
+    gl_->update();
+}
+
+bool PreviewView::play_named(const QString& name) {
+    auto* a = gl_ && !model_.isEmpty() ? gl_->animation() : nullptr;
+    if (!a) return false;
+    // The file is often named like the sequence, so those come first
+    const QByteArray wanted = name.trimmed().toLower().toUtf8();
+    std::vector<size_t> order(list_.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_partition(order.begin(), order.end(), [&](size_t i) { return QFileInfo(list_[i].file).completeBaseName().compare(name.trimmed(), Qt::CaseInsensitive) == 0; });
+    QStringList looked;
+    if (!wanted.isEmpty())
+        for (size_t i : order) {
+            const QString& file = list_[i].file;
+            if (looked.contains(file)) continue;
+            looked << file;
+            const auto bytes = nif_viewer::bytesOf(file);
+            if (!QByteArray::fromRawData(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size())).toLower().contains(wanted)) continue;
+            try {
+                const auto kf = lu::assets::nif_parse(bytes);
+                for (size_t s = 0; s < kf.sequences.size(); ++s) {
+                    if (QString::fromStdString(kf.sequences[s].name).trimmed().compare(name.trimmed(), Qt::CaseInsensitive) != 0) continue;
+                    start(&kf, s);
+                    const QSignalBlocker block(animation_);
+                    for (size_t row = 0; row < list_.size(); ++row)
+                        if (list_[row].file == file && list_[row].sequence == s) animation_->setCurrentIndex(static_cast<int>(row) + 1);
+                    message_->setText(name);
+                    playing_->setChecked(true);
+                    return true;
+                }
+            } catch (const std::exception&) {}  // another file may have it
+        }
+    message_->setText(QString("%1: this model has no animation of that name.").arg(name));
+    playing_->setChecked(false);
+    start(nullptr, 0);
+    return false;
+}
+
 void PreviewView::play(int row) {
     auto* a = gl_ ? gl_->animation() : nullptr;
     if (!a) return;
-    a->stop();
+    start(nullptr, 0);
     if (row > 0 && row <= static_cast<int>(list_.size())) {
         const auto& chosen = list_[static_cast<size_t>(row) - 1];
         try {
-            a->play(lu::assets::nif_parse(nif_viewer::bytesOf(chosen.file)), chosen.sequence);
+            const auto kf = lu::assets::nif_parse(nif_viewer::bytesOf(chosen.file));
+            start(&kf, chosen.sequence);
         } catch (const std::exception& e) {
             message_->setText(QString("%1 cannot be played: %2").arg(chosen.name, QString::fromUtf8(e.what())));
         }
     }
-    gl_->setTime(0);
     playing_->setChecked(true);
 }
 

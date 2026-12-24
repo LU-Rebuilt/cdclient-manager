@@ -97,6 +97,7 @@ add_executable(cdclient_manager
     src/panels/bulk_dialog.cpp                  src/panels/bulk_dialog.h
     src/core/mission_graph.cpp                  src/core/mission_graph.h
     src/core/zone_files.cpp                     src/core/zone_files.h
+    src/panels/animations_view.cpp              src/panels/animations_view.h
     src/core/merge.cpp                          src/core/merge.h
     src/core/package.cpp                        src/core/package.h
     src/core/server_migration.cpp               src/core/server_migration.h
@@ -201,6 +202,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/panels/bulk_dialog.cpp                  src/panels/bulk_dialog.h
         src/core/mission_graph.cpp
         src/core/zone_files.cpp
+        src/panels/animations_view.cpp              src/panels/animations_view.h
         src/core/merge.cpp
         src/core/package.cpp
         src/core/server_migration.cpp

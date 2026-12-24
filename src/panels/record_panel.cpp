@@ -110,6 +110,8 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     views_->addTab(preview_, "Preview");
     zone_ = new ZoneView(db_, names_);
     views_->addTab(zone_, "What is there");
+    animations_ = new AnimationsView(editor_, names_);
+    views_->addTab(animations_, "Animations");
     connect(zone_, &ZoneView::open_record, this, &RecordPanel::open);
     connect(sources_, &SourcesView::open_record, this, &RecordPanel::open);
     connect(chain_, &ChainView::open_record, this, &RecordPanel::open);
@@ -355,6 +357,7 @@ void RecordPanel::show_current() {
         views_->setTabVisible(3, open_one && table == "Missions");
         views_->setTabVisible(4, open_one && table == "Objects");
         views_->setTabVisible(5, open_one && table == "ZoneTable");
+        views_->setTabVisible(6, open_one && table == "Objects" && !animation_groups(db_, key_).empty());
         views_->setCurrentIndex(views_->isTabVisible(view_) ? view_ : has_form ? 0 : 1);
     }
     fill_view();
@@ -447,6 +450,7 @@ void RecordPanel::fill_view() {
     }
     if (views_->currentWidget() == chain_) chain_->show_mission(key_);
     if (views_->currentWidget() == zone_) zone_->show_zone(key_);
+    if (views_->currentWidget() == animations_) animations_->show_object(key_);
 }
 
 void RecordPanel::item_edited(QTreeWidgetItem* item, int column) {

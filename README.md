@@ -9,6 +9,7 @@ Qt6-based CDClient database manager for LEGO Universe.
 - **Objects & Missions** — One object, mission, skill, activity, zone, item set, buff, effect or precondition at a time, with its rows from the tables that describe it. Objects show their components: add or remove one, give an object its own copy of a shared one, or duplicate the whole object
   - **New NPC** — A whole minifig NPC in one step: looks and clothes (also taken over from another one), missions, shop, health, skills and scripts. A preview shows it while you choose
   - **Preview** — An object's model in 3D with its animations, and its icon, from the client's files. Minifigs with their own face, prints, hair and what they wear
+  - **Animations** — What an object does when: the rows of its animation groups, each played on its model with a click, and edited in place
   - **Where from** — For any item: who drops or sells it, which mission, activity or level gives it, and how likely
   - **Chain** — For any mission: a map of the missions it needs and those that need it, with what can never be started
   - **Enemies and other things to smash** have a form: health, faction, how they fight and walk, skills with how often each is used, and drops with their chances

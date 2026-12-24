@@ -5,6 +5,7 @@
 #include "core/editor.h"
 #include "core/relations.h"
 
+#include "animations_view.h"
 #include "chain_view.h"
 #include "core/npc.h"
 #include "form_panel.h"
@@ -100,6 +101,7 @@ private:
     SourcesView* sources_;
     ChainView* chain_;
     ZoneView* zone_;
+    AnimationsView* animations_;
     PreviewView* preview_;       // the tab
     PreviewView* beside_form_;
     QSplitter* form_page_;
