@@ -243,7 +243,9 @@ Unpacking unpack_client(const PackedClient& packed, const QString& target, const
         if (const auto had = got.find(f); had != got.end()) {
             if (!had->second) out.damaged << path;
         } else if (!QFileInfo(spelled(path)).isFile()) {
-            out.missing << path;
+            const QString language = path.contains("/_loc/") ? path.section("/_loc/", 1).section('/', 0, 0) : QString();
+            if (!language.isEmpty() && inside(folder, {"_loc", language.toUtf8().constData()}).isEmpty()) ++out.other_languages;
+            else out.missing << path;
         }
     }
     QString boot = inside(out.client, QString("boot.cfg"));

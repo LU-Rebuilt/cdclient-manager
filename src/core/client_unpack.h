@@ -24,6 +24,7 @@ PackedClient find_packed_client(const QString& folder);
 struct Unpacking {
     int unpacked = 0, copied = 0;
     QStringList missing;  // listed, and in no pack and no folder
+    int other_languages = 0;  // the same, of languages that are not installed; the game does not need them
     QStringList damaged;  // written, but not what the list says
     int unnamed = 0;      // in a pack, but in no list: left out
     QString client;       // of the copy

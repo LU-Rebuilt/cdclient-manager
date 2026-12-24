@@ -2058,6 +2058,7 @@ static void test_unpack() {
     packed("Textures/B.dds", "picture");
     packed("mesh/hidden.nif", "no name", false);
     list += "client/res/audio/c.fsb,5," + md5("sound") + ",1," + md5("") + "," + md5("") + "\n";
+    list += "client/res/mesh/_loc/de_DE/a.nif,5," + md5("x") + ",1," + md5("") + "," + md5("") + "\n";
     list += "client/res/mesh/lost.nif,5," + md5("x") + ",1," + md5("") + "," + md5("") + "\n";
     pack.records.back().compressed_size = static_cast<uint32_t>(pack.stored.back().size());
     const auto bytes = lu::assets::pk_write(lu::assets::pk_compact(pack));
@@ -2072,11 +2073,11 @@ static void test_unpack() {
     CHECK(refused([&] { find_packed_client(dir.filePath("lu")); }));
     put("lu/versions/trunk.txt", list);
     const PackedClient client = find_packed_client(dir.filePath("lu/client/res"));
-    CHECK(client.files == 4 && find_packed_client(dir.filePath("lu")).client == client.client);
+    CHECK(client.files == 5 && find_packed_client(dir.filePath("lu")).client == client.client);
     CHECK(refused([&] { unpack_client(client, dir.filePath("lu/copy")); }) && refused([&] { unpack_client(client, dir.filePath("lu")); }));
     CHECK(refused([&] { unpack_client(client, dir.filePath("stopped"), [](int, int, const QString&) { return false; }); }) && !QFileInfo::exists(dir.filePath("stopped")));
     const Unpacking made = unpack_client(client, dir.filePath("copy"));
-    CHECK(made.unpacked == 2 && made.copied == 5 && made.unnamed == 1 && made.damaged.isEmpty() && made.missing == QStringList{"client/res/mesh/lost.nif"});
+    CHECK(made.unpacked == 2 && made.copied == 5 && made.unnamed == 1 && made.other_languages == 1 && made.damaged.isEmpty() && made.missing == QStringList{"client/res/mesh/lost.nif"});
     CHECK(get("copy/client/res/mesh/a.nif") == "model" && get("copy/client/res/textures/b.dds") == "picture" && get("copy/client/res/audio/c.fsb") == "sound");
     CHECK(!QFileInfo::exists(dir.filePath("copy/client/res/pack")) && get("copy/client/boot.cfg") == "SERVERNAME=0:Mine,\r\nMANIFESTFILE=0:,\r\nUSE_CATALOG=7:0\r\n");
     CHECK(get("lu/client/boot.cfg").contains("USE_CATALOG=7:1") && get("lu/client/res/textures/b.dds").startsWith("an old"));
