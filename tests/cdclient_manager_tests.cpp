@@ -21,6 +21,7 @@
 #include "panels/outline_view.h"
 #include "panels/record_panel.h"
 #include "panels/merge_panel.h"
+#include "panels/mods_panel.h"
 #include "panels/review_panel.h"
 #include "nif_gl_widget.h"
 #include "panels/table_view_panel.h"
@@ -537,6 +538,80 @@ static void test_zip_and_mods() {
     }
     put(client + "/client_mods/state.json", "{");
     CHECK(refused([&] { ClientMods mods(client); }) && refused([&] { ClientMods mods(dir.path()); }));
+}
+
+// A package with files: made, read, installed and taken out through the window
+static void test_package_files() {
+    QTemporaryDir dir;
+    auto put = [&](const QString& path, const QByteArray& bytes) {
+        QDir().mkpath(QFileInfo(dir.filePath(path)).path());
+        QFile f(dir.filePath(path));
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    auto get = [&](const QString& path) {
+        QFile f(dir.filePath(path));
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("(none)");
+    };
+    put("client/res/mesh/old.nif", "old");
+    put("client/res/mesh/mine/hat.nif", "my hat");
+    put("client/res/textures/ui/mine.dds", "my icon");
+    put("client/res/physics/mine.hkx", "my physics");
+    const std::string now = dir.filePath("client/res/cd.sqlite").toStdString(), before = dir.filePath("before.sqlite").toStdString();
+    DbManager db;
+    db.open(now);
+    db.exec("CREATE TABLE Objects (id INT32, name TEXT4); CREATE TABLE RenderComponent (id INT32, render_asset TEXT4, icon_asset TEXT4); INSERT INTO RenderComponent VALUES (1,'mesh\\old.nif',NULL);"
+            "CREATE TABLE PhysicsComponent (id INT32, physics_asset TEXT4); CREATE TABLE ScriptComponent (id INT32, script_name TEXT4, client_script_name TEXT4);");
+    db.copy_to(before);
+    db.exec("INSERT INTO RenderComponent VALUES (2,'mesh\\\\mine\\hat.nif','..\\..\\textures\\ui\\mine.dds'),(3,'mesh\\OLD.nif','not_there.dds'); INSERT INTO PhysicsComponent VALUES (1,'mine.hkx');");
+    ModPackage package = make_package(before, now, {}, {});
+    package.name = "Hat";
+    package.version = "1";
+    {
+        DbManager old;
+        old.open(before, false);
+        auto [named, used] = files_named(package, old, dir.filePath("client/res"));
+        named.sort();
+        CHECK((named == QStringList{"res/mesh/mine/hat.nif", "res/physics/mine.hkx", "res/textures/ui/mine.dds"}) && used.isEmpty());
+    }
+    const QString path = dir.filePath("hat.cdpackage"), res = dir.filePath("client/res/");
+    write_package_file(path, package, {{"res/mesh/mine/hat.nif", res + "mesh/mine/hat.nif"}, {"res/mesh/old.nif", res + "mesh/mine/hat.nif"}});
+    const ModPackage read = read_package_file(path);
+    CHECK(ZipReader::is_zip(path) && read.name == "Hat" && read.rows.size() == package.rows.size() && read.files.size() == 2 && read.refused.isEmpty());
+    write_package_file(dir.filePath("plain.cdpackage"), package, {});
+    CHECK(!ZipReader::is_zip(dir.filePath("plain.cdpackage")) && read_package_file(dir.filePath("plain.cdpackage")).files.empty());
+    bool refused = false;
+    try { write_package_file(dir.filePath("bad.cdpackage"), package, {{"res/../boot.cfg", path}}); } catch (const DbError&) { refused = true; }
+    CHECK(refused && !QFileInfo::exists(dir.filePath("bad.cdpackage")) && !QFileInfo::exists(dir.filePath("bad.cdpackage.part")));
+    {   // Made by others: what may not go into a client is left out, and said
+        ZipWriter zip(dir.filePath("odd.cdpackage"));
+        zip.add("package.json", write_package(package));
+        zip.add("res/mesh/new.nif", "n");
+        zip.add("res/../../evil.sh", "x");
+        zip.add("res/run.exe", "x");
+        zip.finish();
+        const ModPackage odd = read_package_file(dir.filePath("odd.cdpackage"));
+        CHECK(odd.files.size() == 1 && odd.refused.size() == 2);
+    }
+
+    // Into another client
+    put("other/res/mesh/old.nif", "old");
+    put("other/res/textures/x", "");
+    const std::string there = dir.filePath("other/res/cd.sqlite").toStdString();
+    db.copy_to(there);
+    DbManager target;
+    target.open(there);
+    ModsPanel panel(target);
+    QStringList said;
+    QObject::connect(&panel, &ModsPanel::failed, [&](const QString& m) { said << m; });
+    CHECK(QFileInfo(panel.client()) == QFileInfo(dir.filePath("other")) && panel.install(path, false) && said.isEmpty());
+    CHECK(panel.tree()->topLevelItemCount() == 1 && panel.tree()->topLevelItem(0)->childCount() == 2 && get("other/res/mesh/old.nif") == "my hat" && get("other/res/mesh/mine/hat.nif") == "my hat");
+    CHECK(!panel.install(dir.filePath("plain.cdpackage"), false) && said.size() == 1);
+    put("other/res/mesh/mine/hat.nif", "changed");
+    panel.reload();
+    CHECK(panel.tree()->topLevelItem(0)->child(0)->text(3) == "changed since");
+    CHECK(panel.install(dir.filePath("odd.cdpackage"), false) && panel.tree()->topLevelItemCount() == 1);  // of the same name: instead of the first
+    CHECK(get("other/res/mesh/old.nif") == "old" && get("other/res/mesh/new.nif") == "n" && !QFileInfo::exists(dir.filePath("evil.sh")));
+    CHECK(panel.remove(panel.tree()->topLevelItem(0)->data(0, Qt::UserRole).toString(), false) && panel.tree()->topLevelItemCount() == 0 && !QFileInfo::exists(dir.filePath("other/res/mesh/new.nif")));
 }
 
 // Runs a migration the way the server does; returns the errors it would only log.
@@ -1832,6 +1907,7 @@ int main(int argc, char** argv) {
     test_package();
     test_migration();
     test_zip_and_mods();
+    test_package_files();
     test_locale();
     test_encodings();
     test_relations();

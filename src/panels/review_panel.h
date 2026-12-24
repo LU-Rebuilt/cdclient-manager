@@ -27,7 +27,8 @@ public:
     bool apply();
     // What was compared last as a package, with the game text changed since its own backup.
     ModPackage package() const;
-    bool save_package(const ModPackage& package, const QString& path);
+    // files: see write_package_file().
+    bool save_package(const ModPackage& package, const QString& path, const std::vector<std::pair<QString, QString>>& files = {});
     // For DarkflameServer's migrations/cdserver folder.
     bool save_migration(const ModPackage& package, const QString& path);
     QTreeWidget* tree() const { return tree_; }

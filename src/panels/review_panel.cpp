@@ -1,9 +1,12 @@
 #include "review_panel.h"
+#include "core/client_files.h"
+#include "core/client_mods.h"
 #include "core/server_migration.h"
 
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -11,6 +14,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPlainTextEdit>
 #include <QSaveFile>
 #include <QSettings>
@@ -203,12 +207,10 @@ QString ReviewPanel::package_text() const {
 
 ModPackage ReviewPanel::package() const { return make_package(compared_, db_.path(), package_text(), names_.locale().path()); }
 
-bool ReviewPanel::save_package(const ModPackage& package, const QString& path) {
+bool ReviewPanel::save_package(const ModPackage& package, const QString& path, const std::vector<std::pair<QString, QString>>& files) {
     try {
-        const QByteArray json = write_package(package);
-        QSaveFile file(path);
-        if (!file.open(QIODevice::WriteOnly) || file.write(json) != json.size() || !file.commit())
-            throw DbError("Could not write " + path.toStdString() + ": " + file.errorString().toStdString());
+        Busy busy;
+        write_package_file(path, package, files);
     } catch (const DbError& e) {
         emit editor_.failed(QString::fromUtf8(e.what()));
         return false;
@@ -269,9 +271,44 @@ void ReviewPanel::ask_package() {
     form->addRow("Version", version);
     form->addRow("Author", author);
     form->addRow("What it does", about);
-    auto* holds = new QLabel(QString("Changed rows: %1. Changed texts: %2. Models, scripts and zones are not in it.").arg(made.rows.size()).arg(made.texts.size()));
-    holds->setWordWrap(true);
+    auto* holds = new QLabel(QString("Changed rows: %1. Changed texts: %2. ").arg(made.rows.size()).arg(made.texts.size()));
     form->addRow(holds);
+    auto* list = new QListWidget;
+    list->setMinimumSize(520, 150);
+    const QString res = res_folder(db_.path());
+    auto add = [list, res](const QString& place, bool on) {
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->text().compare(place, Qt::CaseInsensitive) == 0) return;
+        auto* item = new QListWidgetItem(place, list);
+        item->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+        item->setData(Qt::UserRole, QDir(res).filePath(place.mid(4)));
+    };
+    if (!res.isEmpty())
+        try {
+            Busy busy;
+            DbManager old;
+            old.open(compared_, false);
+            const auto [named, used] = files_named(made, old, res);
+            for (const QString& f : named) add(f, true);
+            for (const QString& f : used) add(f, false);
+        } catch (const DbError&) {}  // then they are only added by hand
+    auto* more = new QPushButton("Add files…");
+    more->setEnabled(!res.isEmpty());
+    connect(more, &QPushButton::clicked, &dialog, [&] {
+        for (const QString& file : QFileDialog::getOpenFileNames(&dialog, "Files in the client's res folder", res)) {
+            const QString place = "res/" + QDir(res).relativeFilePath(file);
+            QString why;
+            if (allowed_file(place, &why).isEmpty()) emit editor_.failed(why);
+            else add(place, true);
+        }
+    });
+    form->addRow("Files", list);
+    form->addRow("", more);
+    auto* hint = new QLabel(res.isEmpty() ? "To add files, choose the client's res folder in the Preview tab of any object."
+                                          : "Ticked: files that only your changes name. Not ticked: textures and animations those use; tick the ones you made. Leave out the game's own files.");
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: gray;");
+    form->addRow("", hint);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
     auto* save = buttons->button(QDialogButtonBox::Save);
     save->setEnabled(false);
@@ -288,7 +325,11 @@ void ReviewPanel::ask_package() {
     QString file = made.name;
     file.replace(QRegularExpression("[^\\w.-]+"), "-");
     const QString path = QFileDialog::getSaveFileName(this, "Save as package", file + ".cdpackage", "CDClient packages (*.cdpackage)");
-    if (!path.isEmpty()) save_package(made, path);
+    if (path.isEmpty()) return;
+    std::vector<std::pair<QString, QString>> files;
+    for (int i = 0; i < list->count(); ++i)
+        if (list->item(i)->checkState() == Qt::Checked) files.emplace_back(list->item(i)->text(), list->item(i)->data(Qt::UserRole).toString());
+    save_package(made, path, files);
 }
 
 void ReviewPanel::save_sql() {

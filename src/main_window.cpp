@@ -31,6 +31,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     levels_panel_  = new LevelsPanel(*editor_, names_, this);
     review_panel_  = new ReviewPanel(*editor_, names_, this);
     merge_panel_   = new MergePanel(*editor_, names_, this);
+    mods_panel_    = new ModsPanel(db_, this);
     patch_panel_   = new PatchLogPanel(db_, this);
     diagram_panel_ = new SchemaDiagramPanel(db_, this);
     loot_panel_    = new LootManagerPanel(*editor_, names_, this);
@@ -44,6 +45,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     tabs_->addTab(skill_panel_,   "Skill Editor");
     tabs_->addTab(review_panel_,  "Changes && Checks");
     tabs_->addTab(merge_panel_,   "Merge");
+    tabs_->addTab(mods_panel_,    "Mods");
     tabs_->addTab(patch_panel_,   "Relations");
     tabs_->addTab(diagram_panel_, "ER Diagram");
     setCentralWidget(tabs_);
@@ -69,6 +71,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         loot_panel_->try_object(object);
     });
     connect(review_panel_, &ReviewPanel::status_message, this, &MainWindow::on_status_message);
+    connect(mods_panel_, &ModsPanel::status_message, this, &MainWindow::on_status_message);
+    connect(mods_panel_, &ModsPanel::failed, this, &MainWindow::show_error);
     connect(merge_panel_, &MergePanel::status_message, this, &MainWindow::on_status_message);
     connect(record_panel_, &RecordPanel::go_to_row, this, &MainWindow::go_to_row);
     connect(review_panel_, &ReviewPanel::go_to_row, this, &MainWindow::go_to_row);
@@ -206,6 +210,7 @@ void MainWindow::open_database(const std::string& chosen) {
     levels_panel_->reload();
     review_panel_->set_backup(backup);
     merge_panel_->reload();
+    mods_panel_->reload();
     diagram_panel_->reload();
     loot_panel_->reload();
     skill_panel_->load_database(path);

@@ -10,6 +10,9 @@
 //       {"change": "edit", "key": {"id": 1727}, "cells": {"name": ["before", "after"]}},
 //       {"change": "remove", "key": {"id": 5}, "row": {...}}]},
 //    "text": {"Objects_30000_name": {"en_US": [null, "Golden Hat"]}}}
+//
+// With files for the client it is a .zip instead: package.json is the above, and the files are in it
+// by their place in the client, "res/mesh/my_mod/hat.nif".
 
 #include "merge.h"
 
@@ -34,8 +37,11 @@ struct ModPackage {
     std::vector<RowChange> rows;
     std::vector<TextChange> texts;
     std::map<std::string, std::set<qlonglong>> new_numbers;  // by the table of the thing
+    struct File { QString name; qint64 size = 0; };
+    std::vector<File> files;  // in the .zip it was read from
+    QStringList refused;      // files in it that may not go into a client, and why
 
-    bool empty() const { return rows.empty() && texts.empty(); }
+    bool empty() const { return rows.empty() && texts.empty() && files.empty(); }
 };
 
 // What changed between two databases, and between two locale.xml (either empty: no text).
@@ -44,6 +50,14 @@ ModPackage make_package(const std::string& before, const std::string& after, con
 
 QByteArray write_package(const ModPackage& package);
 ModPackage read_package(const QByteArray& json);  // throws DbError
+
+// files: the place in the client ("res/...") and the file to take. Without any, plain JSON.
+void write_package_file(const QString& path, const ModPackage& package, const std::vector<std::pair<QString, QString>>& files);
+ModPackage read_package_file(const QString& path);
+
+// Files of the client that the changes name and nothing named before: models, icons, physics,
+// scripts. Second: what those models use, their textures and animations; the game may have had them.
+std::pair<QStringList, QStringList> files_named(const ModPackage& package, DbManager& before, const QString& res);
 
 // Databases in `folder` that plan_merge() can compare with `mine`: as it was before the packages,
 // and with each of them.

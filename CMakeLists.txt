@@ -107,6 +107,7 @@ add_executable(cdclient_manager
     src/core/client_mods.cpp                    src/core/client_mods.h
     src/core/server_migration.cpp               src/core/server_migration.h
     src/panels/merge_panel.cpp                  src/panels/merge_panel.h
+    src/panels/mods_panel.cpp                   src/panels/mods_panel.h
     src/panels/zone_view.cpp                    src/panels/zone_view.h
     # Panels: top-level tab widgets
     src/panels/table_view_panel.cpp             src/panels/table_view_panel.h
@@ -216,6 +217,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/client_mods.cpp
         src/core/server_migration.cpp
         src/panels/merge_panel.cpp                  src/panels/merge_panel.h
+        src/panels/mods_panel.cpp                   src/panels/mods_panel.h
         src/panels/zone_view.cpp                    src/panels/zone_view.h
         src/panels/sources_view.cpp                 src/panels/sources_view.h
         src/panels/chain_view.cpp                   src/panels/chain_view.h

@@ -1,11 +1,21 @@
 #include "package.h"
+#include "checks.h"
+#include "client_files.h"
+#include "client_mods.h"
 #include "locale_file.h"
+#include "model_animations.h"
+#include "zip_file.h"
 
+#include "gamebryo/nif/nif_reader.h"
+#include "gamebryo/nif/nif_texture.h"
+
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
+#include <filesystem>
 
 namespace cdclient_manager {
 
@@ -197,6 +207,102 @@ ModPackage read_package(const QByteArray& json) {
     }
     for (auto n = numbers.begin(); n != numbers.end(); ++n)
         for (const QJsonValue& v : n.value().toArray()) out.new_numbers[n.key().toStdString()].insert(v.toInteger());
+    return out;
+}
+
+void write_package_file(const QString& path, const ModPackage& package, const std::vector<std::pair<QString, QString>>& files) {
+    const QString part = path + ".part";
+    try {
+        if (files.empty()) {
+            QFile out(part);
+            const QByteArray json = write_package(package);
+            if (!out.open(QIODevice::WriteOnly) || out.write(json) != json.size() || !out.flush()) throw DbError("Could not write " + path.toStdString() + ": " + out.errorString().toStdString());
+        } else {
+            ZipWriter zip(part);
+            zip.add("package.json", write_package(package));
+            QStringList seen;
+            for (const auto& [name, from] : files) {
+                QString why;
+                const QString place = allowed_file(name, &why);
+                if (place.isEmpty()) throw DbError(why.toStdString());
+                if (seen.contains(place.toLower())) continue;
+                seen << place.toLower();
+                QFile in(from);
+                if (!in.open(QIODevice::ReadOnly)) throw DbError("Could not read " + from.toStdString() + ": " + in.errorString().toStdString());
+                zip.add(place, in.readAll());
+            }
+            zip.finish();
+        }
+        QFile::remove(path);
+        if (!QFile::rename(part, path)) throw DbError("Could not write " + path.toStdString() + ".");
+    } catch (const DbError&) {
+        QFile::remove(part);
+        throw;
+    }
+}
+
+ModPackage read_package_file(const QString& path) {
+    if (!ZipReader::is_zip(path)) {
+        QFile in(path);
+        if (!in.open(QIODevice::ReadOnly)) throw DbError("Could not open " + path.toStdString() + ": " + in.errorString().toStdString());
+        return read_package(in.readAll());
+    }
+    const ZipReader zip(path);
+    if (!zip.has("package.json")) throw DbError("That is not a CDClient package: there is no package.json in it.");
+    ModPackage out = read_package(zip.read("package.json"));
+    for (const auto& e : zip.entries()) {
+        if (e.name == "package.json") continue;
+        QString why;
+        if (allowed_file(e.name, &why).isEmpty()) out.refused << why;
+        else out.files.push_back({e.name, e.size});
+    }
+    return out;
+}
+
+std::pair<QStringList, QStringList> files_named(const ModPackage& package, DbManager& before, const QString& res) {
+    static const std::map<std::string, std::vector<std::string>> columns = {
+        {"RenderComponent", {"render_asset", "icon_asset"}}, {"PhysicsComponent", {"physics_asset"}}, {"ScriptComponent", {"script_name", "client_script_name"}},
+        {"Icons", {"IconPath"}}, {"ZoneLoadingTips", {"imagelocation"}}};
+    std::set<QString> old;
+    for (const auto& [table, names] : columns)
+        for (const auto& c : names)
+            if (const auto own = before.column_names(table); has(own, c))
+                before.query("SELECT DISTINCT " + DbManager::quoted(c) + " FROM " + DbManager::quoted(table) + ";", [&](sqlite3_stmt* s) { old.insert(normal_path(before.text(s, 0))); });
+    std::pair<QStringList, QStringList> out;
+    const QDir root(res);
+    auto add = [&](QStringList& to, const QString& file) {
+        if (file.isEmpty()) return;
+        const QString place = "res/" + root.relativeFilePath(file);
+        if (!allowed_file(place).isEmpty() && !out.first.contains(place) && !out.second.contains(place)) to << place;
+    };
+    auto look = [&](const std::string& table, const std::string& column, const QVariant& value) {
+        const auto known = columns.find(table);
+        if (known == columns.end() || !has(known->second, column) || value.typeId() != QMetaType::QString || old.contains(normal_path(value.toString()))) return;
+        QString file = client_file(res, value.toString());
+        if (file.isEmpty()) file = client_file(res, "physics/" + value.toString());
+        add(out.first, file);
+    };
+    for (const auto& r : package.rows) {
+        if (r.kind == Kind::Add) for (const auto& [name, value] : r.row) look(r.table, name, value);
+        for (const auto& c : r.cells) look(r.table, c.column, c.after);
+    }
+    lu::assets::NifTextureFinder textures{std::filesystem::path(res.toStdU16String())};
+    const QStringList direct = out.first;
+    for (const QString& place : direct) {
+        QString model = root.filePath(place.mid(4));
+        try {
+            if (model.endsWith(".kfm", Qt::CaseInsensitive)) {
+                QString nif;
+                for (const auto& a : nif_viewer::animationsIn(model, &nif)) add(out.second, a.file);
+                add(out.second, nif);
+                model = nif;
+            }
+            if (!model.endsWith(".nif", Qt::CaseInsensitive)) continue;
+            const std::filesystem::path at(model.toStdU16String());
+            for (const auto& s : lu::assets::nif_parse(nif_viewer::bytesOf(model)).textures)
+                if (const auto found = textures.find(at, s.filename)) add(out.second, QString::fromStdU16String(found->u16string()));
+        } catch (const std::exception&) {}  // a broken model has no textures to add
+    }
     return out;
 }
 

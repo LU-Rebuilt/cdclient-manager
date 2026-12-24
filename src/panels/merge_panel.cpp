@@ -164,9 +164,7 @@ bool MergePanel::add_source(const QString& path) {
         std::optional<ModPackage> package;
         MergeSource source;
         if (path.endsWith(".cdpackage", Qt::CaseInsensitive)) {
-            QFile file(path);
-            if (!file.open(QIODevice::ReadOnly)) throw DbError("Could not open " + path.toStdString());
-            package = read_package(file.readAll());
+            package = read_package_file(path);
             if (package->name.isEmpty()) package->name = QFileInfo(path).completeBaseName();
             source.name = package->name;
         } else {
@@ -207,7 +205,8 @@ void MergePanel::show_files() {
     base_name_->setText(base_file_.isEmpty() ? QString() : with(base_file_, base_text_));
     for (int i = 0; i < list_->count(); ++i)
         if (const auto& p = packages_[static_cast<size_t>(i)]) {
-            list_->item(i)->setText(QString("Package %1 %2%3: %4, %5").arg(p->name, p->version, p->author.isEmpty() ? "" : " by " + p->author, counted(p->rows.size(), "row", "rows"), counted(p->texts.size(), "text", "texts")));
+            list_->item(i)->setText(QString("Package %1 %2%3: %4, %5").arg(p->name, p->version, p->author.isEmpty() ? "" : " by " + p->author, counted(p->rows.size(), "row", "rows"), counted(p->texts.size(), "text", "texts")) +
+                                    (p->files.empty() ? QString() : QString(", %1 (installed in the Mods tab)").arg(counted(p->files.size(), "file", "files"))));
             list_->item(i)->setToolTip(p->about);
         } else list_->item(i)->setText(with(list_->item(i)->data(Qt::UserRole).toString(), sources_[static_cast<size_t>(i)].text));
 }
