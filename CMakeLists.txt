@@ -99,6 +99,7 @@ add_executable(cdclient_manager
     src/core/zone_files.cpp                     src/core/zone_files.h
     src/core/merge.cpp                          src/core/merge.h
     src/core/package.cpp                        src/core/package.h
+    src/core/server_migration.cpp               src/core/server_migration.h
     src/panels/merge_panel.cpp                  src/panels/merge_panel.h
     src/panels/zone_view.cpp                    src/panels/zone_view.h
     # Panels: top-level tab widgets
@@ -202,6 +203,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/zone_files.cpp
         src/core/merge.cpp
         src/core/package.cpp
+        src/core/server_migration.cpp
         src/panels/merge_panel.cpp                  src/panels/merge_panel.h
         src/panels/zone_view.cpp                    src/panels/zone_view.h
         src/panels/sources_view.cpp                 src/panels/sources_view.h

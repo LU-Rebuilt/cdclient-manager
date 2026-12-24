@@ -28,6 +28,8 @@ public:
     // What was compared last as a package, with the game text changed since its own backup.
     ModPackage package() const;
     bool save_package(const ModPackage& package, const QString& path);
+    // For DarkflameServer's migrations/cdserver folder.
+    bool save_migration(const ModPackage& package, const QString& path);
     QTreeWidget* tree() const { return tree_; }
 
 signals:
@@ -37,6 +39,7 @@ signals:
 private:
     void save_sql();
     void ask_package();
+    void ask_migration();
     QString package_text() const;
     void show_diffs(const QString& what);
 
@@ -46,7 +49,7 @@ private:
     std::string backup_, compared_;
     std::vector<TableDiff> diffs_;
     QLabel* title_;
-    QPushButton *changes_, *save_, *package_, *apply_;
+    QPushButton *changes_, *save_, *package_, *server_, *apply_;
     QTreeWidget* tree_;
 };
 

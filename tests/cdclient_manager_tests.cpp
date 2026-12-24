@@ -5,6 +5,7 @@
 #include "sysdiagrams_decoder.h"
 #include "compare.h"
 #include "fdb_files.h"
+#include "server_migration.h"
 #include "table_model.h"
 #include "zone_files.h"
 #include "checks.h"
@@ -404,6 +405,61 @@ static void test_package() {
     CHECK(panel.plan().clashes.empty() && panel.merge() && text("SELECT name FROM Objects WHERE id=6;") == "\"new\" m");
 }
 
+// Runs a migration the way the server does; returns the errors it would only log.
+static int run_as_server(DbManager& db, const QByteArray& sql) {
+    int errors = 0;
+    QByteArray joined;
+    for (const QByteArray& line : sql.split('\n')) joined += line;
+    for (const QByteArray& statement : joined.split(';')) {
+        if (statement.isEmpty()) continue;
+        try {
+            db.exec(statement.toStdString());
+        } catch (const DbError&) { ++errors; }
+    }
+    return errors;
+}
+
+static void test_migration() {
+    QTemporaryDir dir;
+    auto file = [&](const char* name) { return dir.filePath(name).toStdString(); };
+    {
+        DbManager db;
+        db.open(file("base"));
+        db.exec("CREATE TABLE Objects (id INT32, name TEXT4, scale REAL); INSERT INTO Objects VALUES (1,'one',0.10000000149011612),(2,'two',1),(3,NULL,NULL);"
+                "CREATE TABLE Free (a INT32, b TEXT4); INSERT INTO Free VALUES (1,'x'),(1,'y; z'),(2,NULL);");
+        for (const char* to : {"mod", "server"}) db.copy_to(file(to));
+    }
+    {
+        DbManager db;
+        db.open(file("mod"));
+        db.exec("UPDATE Objects SET name='it''s; -- a \"test\"' || char(10) || 'two; ' || char(13,10), scale=0.5 WHERE id=1; DELETE FROM Objects WHERE id=2;"
+                "INSERT INTO Objects VALUES (4,'\xC3\xBC;',2),(5,'',NULL),(6,';',-3e-9); DELETE FROM Free WHERE b='y; z' OR b IS NULL; INSERT INTO Free VALUES (1,'w');");
+    }
+    const ModPackage package = make_package(file("base"), file("mod"), {}, {});
+    const QByteArray sql = write_migration(package);
+    DbManager server;
+    server.open(file("server"));
+    auto same = [&] {
+        // Floats as the game has them
+        const char* rows = "SELECT group_concat(r, '|') FROM (SELECT id || ':' || COALESCE(hex(name),'NULL') || ':' || COALESCE(printf('%.6g',scale),'NULL') AS r FROM Objects"
+                           " UNION ALL SELECT a || ':' || COALESCE(hex(b),'NULL') FROM Free ORDER BY 1);";
+        DbManager mod;
+        mod.open(file("mod"), false);
+        return server.first(rows).toString() == mod.first(rows).toString();
+    };
+    CHECK(run_as_server(server, sql) == 0 && same());
+    CHECK(run_as_server(server, sql) == 0 && same());  // it had them already
+
+    // The file's name decides whether it is run
+    auto touch = [&](const char* name) { QFile f(dir.filePath(name)); CHECK(f.open(QIODevice::WriteOnly)); };
+    CHECK(next_migration(dir.path()) == 1000);
+    touch("7_old.sql");
+    touch("1000_mine.sql");
+    CHECK(next_migration(dir.path()) == 1001);
+    CHECK(migration_problem(dir.filePath("1001_x.sql")).isEmpty() && migration_problem(dir.filePath("1000_mine.sql")).isEmpty());
+    CHECK(!migration_problem(dir.filePath("1000_other.sql")).isEmpty() && !migration_problem(dir.filePath("mine.sql")).isEmpty() && !migration_problem(dir.filePath("12.sql")).isEmpty());
+}
+
 // What is missing, on a database that was broken on purpose
 static void test_missing(const char* path, const char* res) {
     QTemporaryDir dir;
@@ -508,6 +564,19 @@ static void test_merge_real(const char* path) {
     // And as a package
     const ModPackage package = read_package(write_package(make_package(before, other, {}, {})));
     CHECK(!package.empty());
+    {   // As the server has it: with the same text, in its own file
+        const std::string server = dir.filePath("server.sqlite").toStdString();
+        DbManager old;
+        old.open(before);
+        old.copy_to(server);
+        old.close();
+        DbManager db_server;
+        db_server.open(server);
+        db_server.begin();
+        CHECK(run_as_server(db_server, write_migration(package)) == 0);
+        db_server.commit();
+        CHECK(plan_merge(db_server, "", {{"mod", other}}).items.empty());
+    }
     const Unpacked u = unpack(db, nullptr, {package}, dir.path());
     plan = plan_merge(db, u.base, u.sources);
     CHECK(editor.run("Merge", [&](Batch& b) { apply_merge(b, plan); }) && compare(db, other).empty());
@@ -1526,6 +1595,7 @@ int main(int argc, char** argv) {
     test_compare();
     test_merge();
     test_package();
+    test_migration();
     test_locale();
     test_encodings();
     test_relations();

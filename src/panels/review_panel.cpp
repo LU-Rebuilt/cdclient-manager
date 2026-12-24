@@ -1,4 +1,5 @@
 #include "review_panel.h"
+#include "core/server_migration.h"
 
 #include <QApplication>
 #include <QDialog>
@@ -37,6 +38,9 @@ ReviewPanel::ReviewPanel(Editor& editor, Names& names, QWidget* parent)
     package_ = new QPushButton("Save as package…");
     package_->setToolTip("The changes and the edited game text in one file, for the Merge tab of others");
     connect(package_, &QPushButton::clicked, this, &ReviewPanel::ask_package);
+    server_ = new QPushButton("Save for server…");
+    server_->setToolTip("A migration for DarkflameServer. It goes in the server's migrations/cdserver folder; the master server runs it once, at its next start");
+    connect(server_, &QPushButton::clicked, this, &ReviewPanel::ask_migration);
     auto* import = new QPushButton("Import SQL…");
     import->setToolTip("Shows what the file would change first");
     apply_ = new QPushButton("Apply these changes");
@@ -65,7 +69,7 @@ ReviewPanel::ReviewPanel(Editor& editor, Names& names, QWidget* parent)
     });
 
     auto* top = new QHBoxLayout;
-    for (auto* b : {changes_, other, save_, package_, import, check, apply_}) top->addWidget(b);
+    for (auto* b : {changes_, other, save_, package_, server_, import, check, apply_}) top->addWidget(b);
     top->addStretch();
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
@@ -82,6 +86,7 @@ void ReviewPanel::set_backup(const std::string& path) {
     changes_->setEnabled(!path.empty());
     save_->setEnabled(false);
     package_->setEnabled(false);
+    server_->setEnabled(false);
     apply_->hide();
 }
 
@@ -92,6 +97,7 @@ void ReviewPanel::compare_with(const std::string& path) {
     diffs_.clear();
     save_->setEnabled(false);
     package_->setEnabled(false);
+    server_->setEnabled(false);
     apply_->hide();
     try {
         diffs_ = compare(db_, path);
@@ -101,6 +107,7 @@ void ReviewPanel::compare_with(const std::string& path) {
     }
     compared_ = path;
     package_->setEnabled(!diffs_.empty() || !package_text().isEmpty());
+    server_->setEnabled(!diffs_.empty());
     show_diffs(QString("Compared with %1").arg(QString::fromStdString(path)));
 }
 
@@ -111,6 +118,7 @@ bool ReviewPanel::preview(const QString& sql_path) {
     diffs_.clear();
     save_->setEnabled(false);
     package_->setEnabled(false);
+    server_->setEnabled(false);
     apply_->hide();
     QFile file(sql_path);
     try {
@@ -209,6 +217,38 @@ bool ReviewPanel::save_package(const ModPackage& package, const QString& path) {
     return true;
 }
 
+bool ReviewPanel::save_migration(const ModPackage& package, const QString& path) {
+    try {
+        if (const QString problem = migration_problem(path); !problem.isEmpty()) throw DbError(problem.toStdString());
+        const QByteArray sql = write_migration(package);
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(sql) != sql.size() || !file.commit())
+            throw DbError("Could not write " + path.toStdString() + ": " + file.errorString().toStdString());
+    } catch (const DbError& e) {
+        emit editor_.failed(QString::fromUtf8(e.what()));
+        return false;
+    }
+    emit status_message("Saved " + path + ". After more changes, save under a new number: the server runs a file only once.");
+    return true;
+}
+
+void ReviewPanel::ask_migration() {
+    const QString folder = QSettings().value("migrations").toString();
+    const QString path = QFileDialog::getSaveFileName(this, "Save as a migration for DarkflameServer",
+        (folder.isEmpty() ? QString() : folder + "/") + QString("%1_my_changes.sql").arg(next_migration(folder)), "SQL (*.sql)");
+    if (path.isEmpty()) return;
+    QSettings().setValue("migrations", QFileInfo(path).absolutePath());
+    ModPackage made;
+    try {
+        Busy busy;
+        made = package();
+    } catch (const DbError& e) {
+        emit editor_.failed(QString::fromUtf8(e.what()));
+        return;
+    }
+    save_migration(made, path);
+}
+
 void ReviewPanel::ask_package() {
     ModPackage made;
     try {
@@ -269,6 +309,7 @@ void ReviewPanel::check_references() {
     diffs_.clear();
     save_->setEnabled(false);
     package_->setEnabled(false);
+    server_->setEnabled(false);
     apply_->hide();
     tree_->setHeaderLabels({"Where", "Value", "Row"});
     int total = 0;

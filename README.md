@@ -31,6 +31,7 @@ Qt6-based CDClient database manager for LEGO Universe.
 - **Changes & Checks** — What you changed since the backup, or how two databases differ, also as SQL; SQL files can be imported, with a preview first; and references that lead nowhere
 - **Merge** — Several databases (`.sqlite` or `.fdb`) beside the open one, cell by cell, and which of their changes it takes over. With the database they were all made from, it knows what each one changed and removed, shows where they conflict, and can give new numbers to different things that got the same one. The game text (`locale.xml`) goes with it. One undo step
 - **Packages** — *Changes & Checks* saves your changes and the edited game text as one `.cdpackage` file, which *Merge* puts into any other CDClient. It holds the values from before too, so conflicts show even in a database with other mods in it. The file is JSON; [package.h](src/core/package.h) describes it. Models, scripts and zones are not in it
+- **Server migration** — *Changes & Checks* also saves your changes for [DarkflameServer](https://github.com/DarkflameUniverse/DarkflameServer): an SQL file for its `migrations/cdserver` folder, written the way the server reads these files. It holds the database, not the game text; players still need the changed `cdclient.fdb`
 - **Relations** and **ER Diagram** — The relations of the original database, from its own diagram, which can be added as foreign keys
 - Opens `.sqlite` and `cdclient.fdb`, and exports `cdclient.fdb`
 - Undo and redo for every edit (the skill editor has its own)
