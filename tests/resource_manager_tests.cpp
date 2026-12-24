@@ -11,7 +11,11 @@
 #include "checks.h"
 #include "client_files.h"
 #include "client_mods.h"
+#include "number_files.h"
 #include "zip_file.h"
+#include "netdevil/common/ldf/ldf_reader.h"
+#include "netdevil/zone/lvl/lvl_reader.h"
+#include "netdevil/zone/lvl/lvl_writer.h"
 #include "item_sources.h"
 #include "lists.h"
 #include "mission_graph.h"
@@ -409,6 +413,193 @@ static void test_package() {
     CHECK(panel.add_source(dir.filePath("m.cdpackage")) && panel.compare() && !panel.plan().clashes.empty());
     panel.give_new_numbers();
     CHECK(panel.plan().clashes.empty() && panel.merge() && text("SELECT name FROM Objects WHERE id=6;") == "\"new\" m");
+}
+
+// Two mods that made their skills with the same numbers, and every place that names a skill
+static void test_skill_numbers() {
+    QTemporaryDir dir;
+    auto file = [&](const char* name) { return dir.filePath(name).toStdString(); };
+    {
+        DbManager db;
+        db.open(file("base"));
+        db.exec("CREATE TABLE SkillBehavior (skillID INT32, behaviorID INT32, oomSkillID TEXT4, cooldown REAL); INSERT INTO SkillBehavior VALUES (1,10,'',1),(34,10,'',1);"
+                "CREATE TABLE BehaviorTemplate (behaviorID INT32, templateID INT32, effectID INT32, effectHandle TEXT4); INSERT INTO BehaviorTemplate VALUES (10,1,0,NULL),(11,1,0,NULL);"
+                "CREATE TABLE BehaviorParameter (behaviorID INT32, parameterID TEXT4, value REAL); INSERT INTO BehaviorParameter VALUES (10,'min damage',1),(11,'action',10);"
+                "CREATE TABLE ObjectSkills (objectTemplate INT32, skillID INT32, castOnType INT32); INSERT INTO ObjectSkills VALUES (5,1,0);"
+                "CREATE TABLE ItemSetSkills (SkillSetID INT32, SkillID INT32, SkillCastType INT32); INSERT INTO ItemSetSkills VALUES (1,1,0);"
+                "CREATE TABLE ItemSets (setID INT32, itemIDs TEXT4, skillSetWith2 INT32); INSERT INTO ItemSets VALUES (1,'5',1);"
+                "CREATE TABLE SkillSets (id INT32, slot1 INT32, slot2 INT32, slot3 INT32, slot4 INT32); INSERT INTO SkillSets VALUES (1,1,NULL,NULL,NULL);"
+                "CREATE TABLE BuffDefinitions (ID INT32, Priority REAL); INSERT INTO BuffDefinitions VALUES (1,1);"
+                "CREATE TABLE BuffParameters (BuffID INT32, ParameterName TEXT4, NumberValue REAL, StringValue TEXT4); INSERT INTO BuffParameters VALUES (1,'overtime',NULL,'1,20,3.0,1');"
+                "CREATE TABLE MissionTasks (id INT32, taskType INT32, target INT32, targetGroup TEXT4, taskParam1 TEXT4, uid INT32); INSERT INTO MissionTasks VALUES (1,10,0,'','1',1),(1,10,0,'','1',2),(1,21,1,'','',3);");
+        for (const char* to : {"a", "b", "open"}) db.copy_to(file(to));
+    }
+    auto run = [](const std::string& path, const std::string& sql) { DbManager db; db.open(path); db.exec(sql); };
+    // Skill 35 is one the game itself casts. 36 -> 12 -> 13 and 14 -> 13 again. Only 13 differs, three steps from the
+    // skill; 14 is the same behavior in both and refers to nothing new.
+    auto mod = [](const char* damage) {
+        return std::string("INSERT INTO SkillBehavior VALUES (36,12,'36,1;34',2); INSERT INTO BehaviorTemplate VALUES (12,1,0,NULL),(13,1,0,NULL),(14,1,0,NULL);"
+                           "INSERT INTO BehaviorParameter VALUES (12,'behavior 1',13),(12,'bahavior 2',14),(12,'max damage',13),(14,'on_success',10),(13,'chain_action',12),(13,'min damage',") + damage + ");"
+               "UPDATE BehaviorParameter SET value=12 WHERE behaviorID=11 AND parameterID='action';"
+               "INSERT INTO ObjectSkills VALUES (6,36,0);";
+    };
+    run(file("a"), mod("3"));
+    run(file("b"), mod("4") + "UPDATE ObjectSkills SET objectTemplate=7 WHERE objectTemplate=6; UPDATE BehaviorParameter SET value=10 WHERE behaviorID=11; INSERT INTO ItemSetSkills VALUES (1,36,0);"
+                              "UPDATE SkillSets SET slot3=36; UPDATE BuffParameters SET StringValue='1,36,3.0,1,36,36,36,36,13,2,3,4'; UPDATE MissionTasks SET taskParam1='1,36' WHERE uid=1; UPDATE MissionTasks SET target=36, targetGroup='36,34' WHERE uid=3;");
+    DbManager db;
+    db.open(file("open"));
+    const std::vector<MergeSource> sources{{"a", file("a")}, {"b", file("b")}};
+    MergePlan plan = plan_merge(db, file("base"), sources);
+    std::set<std::string> clashes;
+    for (const NumberClash& c : plan.clashes) clashes.insert(c.table + std::to_string(c.number) + (c.can_change ? "" : "!"));
+    CHECK((clashes == std::set<std::string>{"SkillBehavior36", "BehaviorTemplate12", "BehaviorTemplate13"}));
+    const NewNumbers numbers = new_numbers(db, sources, plan.clashes);
+    CHECK(numbers.size() == 3 && numbers.at({1, "SkillBehavior", 36}) == 37 && numbers.at({1, "BehaviorTemplate", 12}) == 15 && numbers.at({1, "BehaviorTemplate", 13}) == 16);
+    plan = plan_merge(db, file("base"), sources, numbers);
+    CHECK(plan.clashes.empty() && std::none_of(plan.items.begin(), plan.items.end(), [](const MergeItem& i) { return i.conflict; }));
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    CHECK(editor.run("Merge", [&](Batch& b) { apply_merge(b, plan); }));
+    auto text = [&](const std::string& sql) { return db.first(sql).toString().toStdString(); };
+    auto parameters = [&](int behavior) { return text("SELECT group_concat(p, ' ') FROM (SELECT parameterID || '=' || CAST(value AS INT) p FROM BehaviorParameter WHERE behaviorID=" + std::to_string(behavior) + " ORDER BY parameterID);"); };
+    CHECK(text("SELECT group_concat(behaviorID || ':' || oomSkillID, ' ') FROM (SELECT * FROM SkillBehavior WHERE skillID>35 ORDER BY skillID);") == "12:36,1;34 15:37,1;34");
+    CHECK(parameters(12) == "bahavior 2=14 behavior 1=13 max damage=13" && parameters(15) == "bahavior 2=14 behavior 1=16 max damage=13");
+    CHECK(parameters(13) == "chain_action=12 min damage=3" && parameters(16) == "chain_action=15 min damage=4" && parameters(11) == "action=12" && parameters(14) == "on_success=10");
+    CHECK(text("SELECT typeof(value) FROM BehaviorParameter WHERE behaviorID=15 AND parameterID='behavior 1';") == "real");
+    CHECK(text("SELECT skillID FROM ObjectSkills WHERE objectTemplate=6;") == "36" && text("SELECT skillID FROM ObjectSkills WHERE objectTemplate=7;") == "37");
+    CHECK(text("SELECT SkillID FROM ItemSetSkills WHERE SkillID>1;") == "37" && text("SELECT slot3 FROM SkillSets;") == "37" && text("SELECT skillSetWith2 FROM ItemSets;") == "1");
+    CHECK(text("SELECT StringValue FROM BuffParameters;") == "1,36,3.0,1,37,36,36,36,13,2,3,4");
+    CHECK(text("SELECT taskParam1 FROM MissionTasks WHERE uid=1;") == "1,37" && text("SELECT target || ' ' || targetGroup FROM MissionTasks WHERE uid=3;") == "37 37,34");
+    undo.undo();
+
+    // The one the game casts by itself is not given another number, and no other thing gets it
+    {
+        for (const char* m : {"c", "d"}) { DbManager from; from.open(file("base")); from.copy_to(file(m)); }
+        run(file("c"), "INSERT INTO SkillBehavior VALUES (35,10,'',3);");
+        run(file("d"), "INSERT INTO SkillBehavior VALUES (35,10,'',4);");
+        const std::vector<MergeSource> two{{"c", file("c")}, {"d", file("d")}};
+        const MergePlan fixed = plan_merge(db, file("base"), two);
+        CHECK(fixed.clashes.size() == 1 && !fixed.clashes[0].can_change && new_numbers(db, two, fixed.clashes).empty());
+        CHECK(new_numbers(db, two, {{"SkillBehavior", "skillID", 34, {0, 1}}}).at({1, "SkillBehavior", 34}) == 36);
+    }
+
+    // Files
+    Numbers changed;
+    changed.set("SkillBehavior", 36, 1370);
+    changed.set("ItemSetSkills", 36, 200);
+    changed.set("Objects", 36, 20000);
+    std::vector<NumberUse> uses;
+    const QByteArray script = "local skillID = 36 -- \xFC\r\nself:CastSkill{skillID = 36, optionalTargetID = 36}\nself:SetVar(\"skillID\", 36)\nself:SetVar(\"skillSet\", 36)\nCONSTANTS[\"IMPACT_SKILL\"] = {34, 36, 36}\n"
+                              "if a.iSkillID == 36 then mobsKilled = 36 end\nself:AddSkill{36}\nCONSTANTS[\"INDEX_SKILLZ\"] = 36\nskillTime = 36\nskillID = 360\nx = 1.36\n";
+    CHECK(with_numbers("res/scripts/a.lua", script, changed, uses) ==
+          "local skillID = 1370 -- \xFC\r\nself:CastSkill{skillID = 1370, optionalTargetID = 36}\nself:SetVar(\"skillID\", 1370)\nself:SetVar(\"skillSet\", 200)\nCONSTANTS[\"IMPACT_SKILL\"] = {34, 1370, 1370}\n"
+          "if a.iSkillID == 1370 then mobsKilled = 36 end\nself:AddSkill{1370}\nCONSTANTS[\"INDEX_SKILLZ\"] = 36\nskillTime = 36\nskillID = 360\nx = 1.36\n");
+    CHECK(std::count_if(uses.begin(), uses.end(), [](const NumberUse& u) { return u.changed; }) == 8);
+    CHECK(std::count_if(uses.begin(), uses.end(), [](const NumberUse& u) { return !u.changed && u.table == "SkillBehavior"; }) == 4 && uses.front().where == "line 1");
+    uses.clear();
+    CHECK(with_numbers("a.lutriggers", "<command id=\"CastSkill\" target=\"target\" args=\"36\" />\n<command id=\"other\" args=\"36\" /><command args='36,1' id='castskill'/>", changed, uses) ==
+          "<command id=\"CastSkill\" target=\"target\" args=\"1370\" />\n<command id=\"other\" args=\"36\" /><command args='1370,1' id='castskill'/>");
+    CHECK(uses.size() == 2 && uses[1].where == "line 2");
+    {
+        lu::assets::LvlFile lvl;
+        lvl.version = 45;
+        lvl.has_objects = true;
+        for (uint32_t lot : {36u, 7u}) {
+            auto& o = lvl.objects.emplace_back();
+            o.object_id = lot;
+            o.lot = lot;
+            o.config_text = "skillNum=1:36\nspawntemplate=1:36\nother=1:36\nname=0:36";
+            o.config = lu::assets::ldf_parse_name_value(o.config_text);
+        }
+        auto as_bytes = [](const std::vector<uint8_t>& v) { return QByteArray(reinterpret_cast<const char*>(v.data()), static_cast<qsizetype>(v.size())); };
+        const QByteArray bytes = as_bytes(lu::assets::lvl_write(lvl));
+        uses.clear();
+        const QByteArray now = with_numbers("a.lvl", bytes, changed, uses);
+        const auto read = lu::assets::lvl_parse({reinterpret_cast<const uint8_t*>(now.constData()), static_cast<size_t>(now.size())});
+        CHECK(uses.size() == 5 && read.objects.at(0).lot == 20000 && read.objects.at(1).lot == 7);
+        CHECK(read.objects.at(1).config_text == "skillNum=1:1370\nspawntemplate=1:20000\nother=1:36\nname=0:36");
+        CHECK(with_numbers("a.lvl", bytes, Numbers(), uses) == bytes);
+        uses.clear();
+        CHECK(with_numbers("a.lvl", "nonsense", changed, uses) == "nonsense" && uses.size() == 1 && uses[0].table.empty());
+    }
+
+    // Through the window: two packages, one with files
+    {
+        Names names(db);
+        ReviewPanel review(editor, names);
+        ModPackage pa = make_package(file("base"), file("a"), {}, {}), pb = make_package(file("base"), file("b"), {}, {});
+        pa.name = "A";
+        pb.name = "B";
+        pb.texts.push_back({"SkillBehavior_36_name", "en_US", {}, "Bang"});
+        QFile lua(dir.filePath("x.lua"));
+        CHECK(lua.open(QIODevice::WriteOnly) && lua.write("skillID = 36\n"));
+        lua.close();
+        write_package_file(dir.filePath("a.cdpackage"), pa, {});
+        write_package_file(dir.filePath("b.cdpackage"), pb, {{"res/scripts/x.lua", dir.filePath("x.lua")}});
+        MergePanel panel(editor, names);
+        CHECK(panel.add_source(dir.filePath("a.cdpackage")) && panel.add_source(dir.filePath("b.cdpackage")) && panel.compare());
+        panel.give_new_numbers();
+        QDir().mkpath(dir.filePath("out"));
+        CHECK(panel.save_files(dir.filePath("out")) && !panel.save_files(dir.filePath("out")));  // never over something
+        CHECK(panel.merge());
+        DbManager merged;
+        db.copy_to(file("merged"));
+        undo.undo();
+        CHECK(QDir(dir.filePath("out")).entryList(QDir::Files).size() == 2);
+        const QString saved = dir.filePath("out/B (new numbers).cdpackage");
+        const ModPackage now = read_package_file(saved);
+        CHECK(ZipReader(saved).read("res/scripts/x.lua") == "skillID = 37\n" && now.texts.at(0).phrase == "SkillBehavior_37_name" && now.new_numbers.at("SkillBehavior") == std::set<qlonglong>{37});
+        // With the saved one nothing clashes any more, and the outcome is the same
+        MergePanel again(editor, names);
+        CHECK(again.add_source(dir.filePath("a.cdpackage")) && again.add_source(saved) && again.compare() && again.plan().clashes.empty() && again.merge());
+        CHECK(compare(db, file("merged")).empty());
+        undo.undo();
+    }
+}
+
+// Every skill and behavior of a real database gets another number: all still belongs together
+static void test_all_new_numbers(const char* path) {
+    DbManager db;
+    db.open(path, false);
+    Numbers numbers;
+    std::map<std::string, qlonglong> known{{"SkillBehavior", 0}, {"BehaviorTemplate", 0}, {"Objects", 0}, {"Preconditions", 0}, {"Missions", 0}};
+    std::map<std::string, std::set<qlonglong>> all;
+    constexpr qlonglong kFar = 4000000;
+    for (const Parent& p : parents())
+        if (known.contains(p.table))
+            for (qlonglong n : all[p.table] = numbers_of(db, p.table, p.column)) numbers.set(p.table, n, n + kFar);
+    // What may still name a skill: nothing but the columns known not to
+    std::map<std::string, int> moved;
+    std::map<qlonglong, std::vector<qlonglong>> before, after;
+    for (const auto& table : db.table_names()) {
+        const auto columns = db.column_names(table);
+        db.query("SELECT * FROM " + DbManager::quoted(table) + ";", [&](sqlite3_stmt* s) {
+            std::vector<QVariant> row;
+            for (size_t i = 0; i < columns.size(); ++i) row.push_back(db.value(s, static_cast<int>(i)));
+            const auto old = row;
+            numbers.change(table, columns, row);
+            for (size_t i = 0; i < columns.size(); ++i)
+                if (row[i] != old[i]) ++moved[table + "." + columns[i]];
+            if (table == "BehaviorParameter" && QByteArray(parameter_parent(old[1].toString())) == "BehaviorTemplate") {
+                before[old[0].toLongLong()].push_back(old[2].toLongLong());
+                after[row[0].toLongLong()].push_back(row[2].toLongLong());
+            }
+        });
+    }
+    int links = 0;
+    for (const auto& [from, to] : before) {
+        const auto& now = after.at(from + kFar);
+        for (size_t i = 0; i < to.size(); ++i) {
+            links += all["BehaviorTemplate"].contains(to[i]);
+            CHECK(now.at(i) == (all["BehaviorTemplate"].contains(to[i]) ? to[i] + kFar : to[i]));
+        }
+    }
+    CHECK(links > 50000);
+    for (const char* c : {"SkillBehavior.skillID", "SkillBehavior.behaviorID", "SkillBehavior.oomSkillID", "ObjectSkills.skillID", "ItemSetSkills.SkillID", "MissionTasks.taskParam1", "BuffParameters.StringValue",
+                          "BehaviorTemplate.behaviorID", "ItemComponent.reqPrecondition", "Preconditions.targetLOT", "ItemComponent.currencyCosts", "Missions.randomPool"})
+        CHECK(moved[c] > 0);
+    if (db.has_table("SkillSets")) CHECK(moved["SkillSets.slot1"] == 10 && moved["SkillSets.slot4"] > 0);
+    printf("  new numbers: %d behavior links, %zu columns changed\n", links, moved.size());
 }
 
 static void test_zip_and_mods() {
@@ -1165,6 +1356,20 @@ static void test_records(const QString& path) {
                 ++failures;
             }
         }
+        // For other tools: all text in UTF-8, nothing of ours in it, and still the same database
+        const std::string copy = dir.filePath("for tools.sqlite").toStdString(), from_copy = dir.filePath("copy.fdb").toStdString();
+        write_sqlite(db, copy);
+        write_sqlite(db, copy);  // over the old one
+        bool refused = false;
+        try { write_sqlite(db, db.path()); } catch (const DbError&) { refused = true; }
+        CHECK(refused);
+        DbManager utf8;
+        utf8.open(copy, false);
+        CHECK(!utf8.is_1252() && db.is_1252());
+        CHECK(one(utf8, "SELECT count(*) FROM sqlite_master WHERE name LIKE '\\_%' ESCAPE '\\' OR sql LIKE '%REFERENCES%'") == "0");
+        write_fdb(utf8, from_copy);
+        auto bytes = [](const std::string& path) { QFile f(QString::fromStdString(path)); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        CHECK(bytes(from_copy).size() > 1000 && bytes(from_copy) == bytes(fdb));
     } catch (const DbError& e) {
         std::printf("fdb: %s\n", e.what());
         ++failures;
@@ -1905,6 +2110,7 @@ int main(int argc, char** argv) {
     test_compare();
     test_merge();
     test_package();
+    test_skill_numbers();
     test_migration();
     test_zip_and_mods();
     test_package_files();
@@ -1932,6 +2138,7 @@ int main(int argc, char** argv) {
         test_levels(argv[1]);
         test_loot_run(argv[1]);
         test_bulk_lists(argv[1]);
+        test_all_new_numbers(argv[1]);
         test_lists(argv[1]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
     }

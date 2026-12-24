@@ -1,15 +1,15 @@
 #include "merge.h"
 #include "editor.h"
 #include "locale_file.h"
+#include "numbers.h"
 #include "relations.h"
-#include "panels/form_panel.h"  // task_types()
 
 #include <QFileInfo>
 #include <QHash>
-#include <QRegularExpression>
 #include <QSet>
 #include <algorithm>
 #include <memory>
+#include <tuple>
 #include <set>
 
 namespace resource_manager {
@@ -64,110 +64,6 @@ bool same(const QVariant& a, const QVariant& b) {
     return a == b;
 }
 
-// Lists of numbers inside a text: only the ones that always name the same kind of thing
-struct TextList { const char *table, *column, *parent; };
-const TextList kTextLists[] = {
-    {"Missions", "prereqMissionID", "Missions"}, {"ItemSets", "itemIDs", "Objects"}, {"ItemComponent", "subItems", "Objects"},
-};
-
-struct Parent {
-    std::string table, column;
-    bool operator<(const Parent& o) const { return std::tie(table, column) < std::tie(o.table, o.column); }
-};
-// Everything that has a number of its own which other rows may refer to
-const std::set<Parent>& parents() {
-    static const std::set<Parent> all = [] {
-        std::set<Parent> out{{"MissionTasks", "uid"}, {"ItemSets", "setID"}, {"PropertyTemplate", "id"}, {"MissionEmail", "ID"}, {"ZoneLoadingTips", "id"}};
-        for (const Relation& r : relations()) out.insert({r.parent, r.parent_column});
-        for (const ComponentType& c : component_types())
-            if (*c.table) out.insert({c.table, c.key});
-        return out;
-    }();
-    return all;
-}
-
-class Numbers {
-public:
-    Numbers(const NewNumbers& all, int source) {
-        for (const auto& [key, to] : all)
-            if (std::get<0>(key) == source) to_[std::get<1>(key)][std::get<2>(key)] = to;
-    }
-    bool empty() const { return to_.empty(); }
-    bool has(const std::string& table, qlonglong number) const {
-        const auto it = to_.find(table);
-        return it != to_.end() && it->second.contains(number);
-    }
-    // One row of a table, with every number that changed
-    void change(const std::string& table, const std::vector<std::string>& columns, Row& row) const {
-        if (to_.empty()) return;
-        auto at = [&](const char* column) {
-            const auto it = std::find(columns.begin(), columns.end(), column);
-            return it == columns.end() ? static_cast<QVariant*>(nullptr) : &row[static_cast<size_t>(it - columns.begin())];
-        };
-        // Before their own numbers change, since these depend on another column
-        if (table == "ComponentsRegistry") {
-            const QVariant* type = at("component_type");
-            const ComponentType* c = type ? component_type(type->toInt()) : nullptr;
-            if (QVariant* id = at("component_id"); id && c && *c->table) one(c->table, *id);
-        }
-        if (table == "MissionTasks") {
-            const QVariant* type = at("taskType");
-            for (const TaskType& t : task_types())
-                if (type && type->toInt() == t.type) {
-                    if (QVariant* v = at("target"); v && t.target && *t.target) one(t.target, *v);
-                    if (QVariant* v = at("targetGroup"); v && t.group && *t.group) list(t.group, *v);
-                    if (QVariant* v = at("taskParam1"); v && t.param && *t.param) list(t.param, *v);
-                }
-        }
-        for (const TextList& l : kTextLists)
-            if (table == l.table)
-                if (QVariant* v = at(l.column)) list(l.parent, *v);
-        for (size_t i = 0; i < columns.size(); ++i) {
-            if (const Relation* r = relation_of(table, columns[i])) one(r->parent, row[i]);
-            else if (parents().contains({table, columns[i]})) one(table, row[i]);
-        }
-    }
-
-    // "Objects_1727_name", with the number of the object it is about
-    std::string phrase(const std::string& id) const {
-        const size_t first = id.find('_'), second = id.find('_', first == std::string::npos ? first : first + 1);
-        if (to_.empty() || second == std::string::npos) return id;
-        const QString digits = QString::fromStdString(id.substr(first + 1, second - first - 1));
-        bool number = false;
-        const qlonglong old = digits.toLongLong(&number);
-        std::string table = id.substr(0, first);
-        if (const Relation* r = relation_of(table, "id")) table = r->parent;  // MissionText: of the mission
-        const auto it = to_.find(table);
-        if (!number || it == to_.end()) return id;
-        const auto to = it->second.find(old);
-        return to == it->second.end() ? id : id.substr(0, first + 1) + std::to_string(to->second) + id.substr(second);
-    }
-
-private:
-    void one(const std::string& table, QVariant& value) const {
-        const auto it = to_.find(table);
-        if (it == to_.end() || !value.isValid()) return;
-        if (const auto to = it->second.find(value.toLongLong()); to != it->second.end()) value = to->second;
-    }
-    void list(const std::string& table, QVariant& value) const {
-        const auto it = to_.find(table);
-        if (it == to_.end() || value.typeId() != QMetaType::QString) return one(table, value);
-        static const QRegularExpression number("\\d+");
-        const QString text = value.toString();
-        QString out;
-        qsizetype done = 0;
-        for (auto m = number.globalMatch(text); m.hasNext();) {
-            const auto found = m.next();
-            const auto to = it->second.find(found.captured().toLongLong());
-            if (to == it->second.end()) continue;
-            out += text.mid(done, found.capturedStart() - done) + QString::number(to->second);
-            done = found.capturedEnd();
-        }
-        if (done) value = out + text.mid(done);
-    }
-    std::map<std::string, std::map<qlonglong, qlonglong>> to_;
-};
-
 struct Table {
     bool there = false;
     std::vector<bool> has;             // which of the columns
@@ -214,43 +110,57 @@ std::unique_ptr<DbManager> opened(const std::string& path) {
     return db;
 }
 
-// What a new number stands for in one database: its row and the rows that belong to it.
-std::map<qlonglong, QStringList> meanings(DbManager& db, const Parent& parent, const std::set<qlonglong>& numbers, const std::map<std::string, std::vector<std::string>>& columns_of,
-                                          const Numbers* changed) {
-    std::map<qlonglong, QStringList> out;
-    auto collect = [&](const std::string& table, const std::string& column) {
-        const auto known = columns_of.find(table);
-        if (known == columns_of.end() || !db.has_table(table)) return;
+// The rows of the things with these numbers: their own and those that belong to them.
+struct ThingRows {
+    struct Part { std::string table; std::vector<std::string> columns; std::vector<Row> rows; };
+    std::map<qlonglong, std::vector<Part>> of;
+};
+ThingRows rows_of(DbManager& db, const std::string& parent, const std::set<qlonglong>& numbers, const std::map<std::string, std::vector<std::string>>& columns_of) {
+    ThingRows out;
+    for (const auto& [table, column] : rows_of_thing(parent, columns_of)) {
+        if (!db.has_table(table)) continue;
         const auto own = db.column_names(table);
         std::string list;
         std::vector<std::string> columns;
         const TableKey* key = table_key(table);
-        for (const auto& c : known->second) {
+        for (const auto& c : columns_of.at(table)) {
             if (std::find(own.begin(), own.end(), c) == own.end() || (key && c == key->number)) continue;
             columns.push_back(c);
             list += (list.empty() ? "" : ", ") + DbManager::quoted(c);
         }
         const auto at = std::find(columns.begin(), columns.end(), column);
-        if (at == columns.end()) return;
+        if (at == columns.end()) continue;
         const int index = static_cast<int>(at - columns.begin());
         db.query("SELECT " + list + " FROM " + DbManager::quoted(table) + " WHERE " + DbManager::quoted(column) + " IS NOT NULL;", [&](sqlite3_stmt* s) {
             const qlonglong n = sqlite3_column_int64(s, index);
-            if (!numbers.contains(n) || (changed && changed->has(parent.table, n))) return;
-            Row row;
-            for (size_t i = 0; i < columns.size(); ++i) {
-                QVariant v = db.value(s, static_cast<int>(i));
-                // Like same()
-                if (v.typeId() == QMetaType::Double) v = QString::number(static_cast<float>(v.toDouble()), 'g', 9);
-                row.push_back(v);
-            }
-            QString text = QString::fromStdString(table);
-            for (size_t i = 0; i < columns.size(); ++i)
-                if (row[i].isValid()) text += QString("|%1=%2").arg(QString::fromStdString(columns[i]), DbManager::display(row[i]));
-            out[n] << text;
+            if (!numbers.contains(n)) return;
+            auto& parts = out.of[n];
+            if (parts.empty() || parts.back().table != table) parts.push_back({table, columns, {}});
+            Row& row = parts.back().rows.emplace_back();
+            for (size_t i = 0; i < columns.size(); ++i) row.push_back(db.value(s, static_cast<int>(i)));
         });
-    };
-    for (const auto& [table, column] : rows_of_thing(parent.table, columns_of)) collect(table, column);
-    for (auto& [n, rows] : out) rows.sort();
+    }
+    return out;
+}
+
+// What a number stands for in one database, to compare with another.
+QStringList meaning(const ThingRows& rows, qlonglong n, const Numbers& numbers) {
+    QStringList out;
+    const auto it = rows.of.find(n);
+    if (it == rows.of.end()) return out;
+    for (const auto& part : it->second)
+        for (Row row : part.rows) {
+            numbers.change(part.table, part.columns, row);
+            QString text = QString::fromStdString(part.table);
+            for (size_t i = 0; i < part.columns.size(); ++i) {
+                QVariant v = row[i];
+                if (!v.isValid()) continue;
+                if (v.typeId() == QMetaType::Double) v = QString::number(static_cast<float>(v.toDouble()), 'g', 9);  // like same()
+                text += QString("|%1=%2").arg(QString::fromStdString(part.columns[i]), DbManager::display(v));
+            }
+            out << text;
+        }
+    out.sort();
     return out;
 }
 
@@ -498,31 +408,50 @@ MergePlan plan_merge(DbManager& mine, const std::string& base_path, const std::v
     else if (open_text) plan.notes << "No game text is open (File > Load game text), so none is compared.";
 
     if (!with_base) return plan;
+    struct Shared {
+        Parent parent;
+        std::map<qlonglong, std::vector<int>> owners;  // new numbers that more than one database has
+        std::map<int, ThingRows> rows;
+    };
+    std::vector<Shared> shared;
     for (const Parent& p : parents()) {
         if (!columns_of.contains(p.table)) continue;
-        auto numbers_in = [&](DbManager& db) { return numbers_of(db, p.table, p.column); };
-        const std::set<qlonglong> old = numbers_in(*base);
-        std::map<qlonglong, std::vector<int>> owners;
+        const std::set<qlonglong> old = numbers_of(*base, p.table, p.column);
+        Shared one{p, {}, {}};
         auto look = [&](DbManager& db, int who) {
-            for (qlonglong n : numbers_in(db))
-                if (!old.contains(n) && !(who >= 0 && numbers[static_cast<size_t>(who)].has(p.table, n))) owners[n].push_back(who);
+            for (qlonglong n : numbers_of(db, p.table, p.column))
+                if (!old.contains(n) && !(who >= 0 && numbers[static_cast<size_t>(who)].has(p.table, n))) one.owners[n].push_back(who);
         };
         look(mine, -1);
         for (size_t i = 0; i < others.size(); ++i) look(*others[i], static_cast<int>(i));
-        std::set<qlonglong> shared;
-        for (const auto& [n, who] : owners)
-            if (who.size() > 1) shared.insert(n);
-        if (shared.empty()) continue;
-        std::map<int, std::map<qlonglong, QStringList>> means;
-        means[-1] = meanings(mine, p, shared, columns_of, nullptr);
-        for (size_t i = 0; i < others.size(); ++i) means[static_cast<int>(i)] = meanings(*others[i], p, shared, columns_of, &numbers[i]);
-        for (qlonglong n : shared) {
-            const auto& who = owners[n];
-            const bool differ = std::any_of(who.begin(), who.end(), [&](int w) { return means[w][n] != means[who.front()][n]; });
-            // Behaviors are named in the parameters of others, by the kind of parameter
-            if (differ) plan.clashes.push_back({p.table, p.column, n, who, p.table != "BehaviorTemplate"});
-        }
+        std::erase_if(one.owners, [](const auto& o) { return o.second.size() < 2; });
+        if (one.owners.empty()) continue;
+        std::set<qlonglong> all;
+        for (const auto& [n, who] : one.owners) all.insert(n);
+        one.rows[-1] = rows_of(mine, p.table, all, columns_of);
+        for (size_t i = 0; i < others.size(); ++i) one.rows[static_cast<int>(i)] = rows_of(*others[i], p.table, all, columns_of);
+        shared.push_back(std::move(one));
     }
+    // Two skills with equal rows are different things as well when what they refer to is, so the
+    // numbers known to clash count as different ones, until no more are found. Behaviors refer to
+    // each other over many steps.
+    std::vector<Numbers> apart{Numbers()};  // of the open database, then of each source
+    apart.insert(apart.end(), numbers.begin(), numbers.end());
+    for (bool more = true; more;) {
+        more = false;
+        for (Shared& s : shared)
+            std::erase_if(s.owners, [&](const auto& o) {
+                const auto& [n, who] = o;
+                auto means = [&](int w) { return meaning(s.rows[w], n, apart[static_cast<size_t>(w + 1)]); };
+                const QStringList first = means(who.front());
+                if (std::none_of(who.begin() + 1, who.end(), [&](int w) { return means(w) != first; })) return false;
+                plan.clashes.push_back({s.parent.table, s.parent.column, n, who, !fixed_number(s.parent.table, n)});
+                if (!plan.clashes.back().can_change) return true;
+                for (size_t i = 1; i < who.size(); ++i) apart[static_cast<size_t>(who[i] + 1)].set(s.parent.table, n, -n * static_cast<qlonglong>(sources.size() + 1) - who[i]);
+                return more = true;
+            });
+    }
+    std::stable_sort(plan.clashes.begin(), plan.clashes.end(), [](const NumberClash& a, const NumberClash& b) { return std::tie(a.table, a.number) < std::tie(b.table, b.number); });
     return plan;
 }
 
@@ -545,7 +474,7 @@ NewNumbers new_numbers(DbManager& mine, const std::vector<MergeSource>& sources,
         }
         for (size_t i = 1; i < c.who.size(); ++i) {
             qlonglong free = c.number + 1;
-            for (auto it = numbers.lower_bound(free); it != numbers.end() && *it == free; ++it) ++free;
+            while (numbers.contains(free) || fixed_number(c.table, free)) ++free;
             if (free > 2147483647) throw DbError("No free number is left in " + c.table + ".");
             numbers.insert(free);
             given[{c.who[i], c.table, c.number}] = free;

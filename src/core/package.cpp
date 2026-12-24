@@ -210,6 +210,45 @@ ModPackage read_package(const QByteArray& json) {
     return out;
 }
 
+ModPackage renumbered(const ModPackage& package, const Numbers& numbers, const std::string& source) {
+    ModPackage out = package;
+    DbManager db;
+    db.open(source, false);
+    for (auto& r : out.rows) {
+        if (r.kind == Kind::Remove) continue;  // of the database it was made from, so no new number
+        std::vector<std::string> columns;
+        std::vector<QVariant> row;
+        auto put = [&](const std::string& column, const QVariant& value) {
+            if (has(columns, column)) return;
+            columns.push_back(column);
+            row.push_back(value);
+        };
+        for (const auto& [name, value] : r.row) put(name, value);
+        for (const auto& c : r.cells) put(c.column, c.after);
+        for (const auto& [name, value] : r.key) put(name, value);
+        const auto own = db.column_names(r.table);
+        if (r.kind == Kind::Edit && std::all_of(r.key.begin(), r.key.end(), [&](const auto& k) { return has(own, k.first); })) {
+            std::vector<QVariant> values;
+            const std::string at = where(r.key, values);
+            if (const QVariant id = db.first("SELECT rowid FROM " + DbManager::quoted(r.table) + at + " LIMIT 1;", values); id.isValid())
+                for (const auto& [name, value] : db.row(r.table, id.toLongLong())) put(name, value);
+        }
+        numbers.change(r.table, columns, row);
+        auto now = [&](const std::string& column) { return row[static_cast<size_t>(std::find(columns.begin(), columns.end(), column) - columns.begin())]; };
+        for (auto& [name, value] : r.row) value = now(name);
+        for (auto& [name, value] : r.key) value = now(name);
+        for (auto& c : r.cells) c.after = now(c.column);
+    }
+    for (auto& t : out.texts) t.phrase = qt(numbers.phrase(t.phrase.toStdString()));
+    out.new_numbers.clear();
+    for (const auto& [table, all] : package.new_numbers)
+        for (qlonglong n : all) {
+            const qlonglong* to = numbers.find(table, n);
+            out.new_numbers[table].insert(to ? *to : n);
+        }
+    return out;
+}
+
 void write_package_file(const QString& path, const ModPackage& package, const std::vector<std::pair<QString, QString>>& files) {
     const QString part = path + ".part";
     try {

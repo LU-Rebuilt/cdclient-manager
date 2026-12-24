@@ -47,6 +47,7 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
 - **Server migration** — *Changes & Checks* also saves your changes for [DarkflameServer](https://github.com/DarkflameUniverse/DarkflameServer): an SQL file for its `migrations/cdserver` folder, written the way the server reads these files. It holds the database, not the game text; players still need the changed `cdclient.fdb`
 - **Relations** and **ER Diagram** — The relations of the original database, from its own diagram, which can be added as foreign keys
 - Opens `.sqlite` and `cdclient.fdb`, and exports `cdclient.fdb`
+- *File > Save a copy for other tools* writes a SQLite file with its text in UTF-8 and without foreign keys, for example for the [LU SQLite Tool](https://github.com/HailStorm32/LUsqliteTool). Files from such tools open here as well
 - Undo and redo for every edit (the skill editor has its own)
 
 ### How files are treated
@@ -57,6 +58,7 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
 - Names come from the client's `locale.xml` when it is found beside the database, in `../locale/`, or loaded from the File menu. Text edits are written to that file at once, and only the edited phrases change. The first edit makes a copy, `locale.before-edits.xml`
 - *Merge* takes a database's game text from the `locale.xml` beside it or in `../locale/`, or from one you choose
 - *Changes & Checks* and the SQL files cover the database, not the game text
+- When two mods gave one new number to different things, *Merge* gives one of them another. Skills and behaviors take everything along that names them: other behaviors, items, item sets, buffs, missions, and the game text. *Save files with the new numbers* does the same for scripts, triggers and zones, in a copy; `new numbers.txt` beside it lists every change and every place in a script that has such a number but may mean something else
 
 ## Building
 

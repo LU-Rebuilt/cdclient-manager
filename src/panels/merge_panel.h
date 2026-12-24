@@ -37,6 +37,9 @@ public:
     void choose(QTreeWidgetItem* item, int source);
     void give_new_numbers();
     bool merge();
+    // The files of the sources with the new numbers, in a folder: a package as a whole, of a
+    // database the scripts and zones of its client that change. The client itself stays as it is.
+    bool save_files(const QString& folder);
 
     const MergePlan& plan() const { return plan_; }
     QTreeWidget* tree() const { return tree_; }
@@ -70,7 +73,7 @@ private:
     QListWidget* list_;
     QLabel* about_;
     QCheckBox* only_conflicts_;
-    QPushButton *remove_, *text_, *base_text_button_, *compare_, *renumber_, *merge_;
+    QPushButton *remove_, *text_, *base_text_button_, *compare_, *renumber_, *save_files_, *merge_;
     QTreeWidget* tree_;
 };
 

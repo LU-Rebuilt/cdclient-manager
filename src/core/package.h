@@ -51,6 +51,10 @@ ModPackage make_package(const std::string& before, const std::string& after, con
 QByteArray write_package(const ModPackage& package);
 ModPackage read_package(const QByteArray& json);  // throws DbError
 
+// The package with other numbers for its things, everywhere in it. source: a database with its
+// changes, from unpack(); an edited cell alone does not always say what its number means.
+ModPackage renumbered(const ModPackage& package, const Numbers& numbers, const std::string& source);
+
 // files: the place in the client ("res/...") and the file to take. Without any, plain JSON.
 void write_package_file(const QString& path, const ModPackage& package, const std::vector<std::pair<QString, QString>>& files);
 ModPackage read_package_file(const QString& path);

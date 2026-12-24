@@ -5,11 +5,10 @@
 // removed rows. Without it, everything that differs from the open database counts as a change and
 // nothing counts as removed.
 
-#include "db_manager.h"
+#include "numbers.h"
 
 #include <map>
 #include <set>
-#include <tuple>
 
 namespace resource_manager {
 
@@ -50,11 +49,8 @@ struct NumberClash {
     std::string table, column;
     qlonglong number = 0;
     std::vector<int> who;  // sources; -1: the open database
-    bool can_change = true;  // whether everything that refers to the number is known
+    bool can_change = true;  // false: the program itself uses it for one thing
 };
-
-// (source, table, number) to the number it gets instead, there and wherever it is referred to.
-using NewNumbers = std::map<std::tuple<int, std::string, qlonglong>, qlonglong>;
 
 struct MergePlan {
     std::vector<MergeItem> items;  // by table; the items of one row are together

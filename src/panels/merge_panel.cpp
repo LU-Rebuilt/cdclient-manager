@@ -1,7 +1,13 @@
 #include "merge_panel.h"
+#include "core/client_files.h"
 #include "core/fdb_files.h"
+#include "core/number_files.h"
+#include "core/zip_file.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -26,6 +32,13 @@ struct Busy {
     ~Busy() { QApplication::restoreOverrideCursor(); }
 };
 QString counted(qulonglong n, const char* one, const char* many) { return QString("%1 %2").arg(n).arg(n == 1 ? one : many); }
+// The client a database belongs to, by where it is; not the one chosen for the open database
+QString client_of(const QString& database) {
+    const QString beside = QFileInfo(database).absolutePath();
+    for (const QString& folder : {beside, beside + "/res", beside + "/../res"})
+        if (is_res_folder(folder)) return QDir(folder).canonicalPath();
+    return {};
+}
 const char* const kFiles = "CDClient databases (*.sqlite *.db *.fdb);;All files (*)";
 const char* const kSourceFiles = "CDClient databases and packages (*.sqlite *.db *.fdb *.cdpackage);;All files (*)";
 } // namespace
@@ -56,6 +69,8 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     only_conflicts_ = new QCheckBox("Only conflicts");
     renumber_ = new QPushButton;
     renumber_->setToolTip("The first database that has a number keeps it. In the others the thing gets a free number, there and in the rows that refer to it.");
+    save_files_ = new QPushButton("Save files with the new numbers…");
+    save_files_->setToolTip("Scripts, triggers and zones name skills by number as well. Saves the packages, and the files of the other databases' clients that change, with the new numbers.");
     merge_ = new QPushButton;
     tree_ = new QTreeWidget;
     tree_->setAlternatingRowColors(true);
@@ -82,6 +97,10 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     connect(compare_, &QPushButton::clicked, this, &MergePanel::compare);
     connect(only_conflicts_, &QCheckBox::toggled, this, &MergePanel::show_plan);
     connect(renumber_, &QPushButton::clicked, this, &MergePanel::give_new_numbers);
+    connect(save_files_, &QPushButton::clicked, this, [this] {
+        const QString folder = QFileDialog::getExistingDirectory(this, "Where to save the files");
+        if (!folder.isEmpty()) save_files(folder);
+    });
     connect(merge_, &QPushButton::clicked, this, &MergePanel::merge);
     connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
         if (column >= kMine) choose(item, column - kSources);
@@ -104,6 +123,7 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     bottom->addWidget(only_conflicts_);
     bottom->addStretch();
     bottom->addWidget(renumber_);
+    bottom->addWidget(save_files_);
     bottom->addWidget(merge_);
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
@@ -125,6 +145,7 @@ void MergePanel::forget() {
     tree_->clear();
     about_->setText("Add the databases or packages whose changes should go into the open database.");
     renumber_->hide();
+    save_files_->setVisible(!numbers_.empty() && !sources_.empty());
     merge_->hide();
     only_conflicts_->hide();
     compare_->setEnabled(db_.is_open() && !sources_.empty());
@@ -381,7 +402,7 @@ void MergePanel::show_plan() {
         QStringList some;
         for (const NumberClash& c : plan_.clashes) {
             if (some.size() == 6) { some << "…"; break; }
-            some << QString("%1 %2").arg(QString::fromStdString(c.table)).arg(c.number) + (c.can_change ? "" : " (cannot be changed here)");
+            some << QString("%1 %2").arg(QString::fromStdString(c.table)).arg(c.number) + (c.can_change ? "" : " (the game itself uses it, so it stays)");
         }
         about << QString("%1 for different things in different databases: %2").arg(counted(plan_.clashes.size(), "new number stands", "new numbers stand"), some.join(", "));
     }
@@ -392,13 +413,14 @@ void MergePanel::show_plan() {
             const auto& [source, table, number] = key;
             some << QString("%1 %2 is now %3").arg(QString::fromStdString(table)).arg(number).arg(to);
         }
-        about << QString("%1 a new number: %2. Scripts, zones and behavior parameters still have the old ones.").arg(counted(numbers_.size(), "thing got", "things got"), some.join(", "));
+        about << QString("%1 a new number: %2. The rows that refer to them and the game text have it too. Scripts and zones still have the old one: save them with the new numbers.").arg(counted(numbers_.size(), "thing got", "things got"), some.join(", "));
     }
     about << plan_.notes;
     about_->setText(about.join("\n"));
     const auto changeable = std::count_if(plan_.clashes.begin(), plan_.clashes.end(), [](const NumberClash& c) { return c.can_change; });
     renumber_->setVisible(changeable > 0);
     renumber_->setText("Give new numbers to " + counted(static_cast<qulonglong>(changeable), "thing", "things"));
+    save_files_->setVisible(!numbers_.empty());
     only_conflicts_->setVisible(!items.empty());
     merge_->setVisible(!items.empty());
     mark();
@@ -456,6 +478,89 @@ bool MergePanel::merge() {
     forget();
     about_->setText(QString("%1 changed. Undo takes it back as one step; Changes & Checks finds references that lead nowhere now.").arg(counted(static_cast<qulonglong>(rows), "row", "rows")));
     emit status_message(QString("Merged: %1 rows changed.").arg(rows));
+    return true;
+}
+
+bool MergePanel::save_files(const QString& folder) {
+    std::vector<NumberUse> uses;
+    QStringList saved, without;
+    try {
+        Busy busy;
+        auto put = [](const QString& path, const QByteArray& bytes) {
+            QDir().mkpath(QFileInfo(path).path());
+            QFile out(path);
+            if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.flush()) throw DbError("Could not write " + path.toStdString() + ": " + out.errorString().toStdString());
+        };
+        auto file_name = [](QString name) {
+            for (QChar& c : name)
+                if (QString("<>:\"/\\|?*").contains(c) || c < ' ') c = '_';
+            return name;
+        };
+        const QStringList before = QDir(folder).entryList(QDir::AllEntries | QDir::NoDotAndDotDot);
+        auto fresh = [&](const QString& name) {
+            if (before.contains(name, Qt::CaseInsensitive) || saved.contains(name, Qt::CaseInsensitive)) throw DbError("There is a " + name.toStdString() + " in that folder already.");
+            saved << name;
+            return folder + "/" + name;
+        };
+        for (size_t i = 0; i < sources_.size(); ++i) {
+            const Numbers numbers(numbers_, static_cast<int>(i));
+            if (numbers.empty()) continue;
+            const QString path = list_->item(static_cast<int>(i))->data(Qt::UserRole).toString(), name = file_name(sources_[i].name);
+            const size_t first = uses.size();
+            if (packages_[i]) {
+                const QString to = fresh(name + " (new numbers).cdpackage");
+                QTemporaryDir parts;
+                std::vector<std::pair<QString, QString>> files;
+                if (!packages_[i]->files.empty()) {
+                    const ZipReader zip(path);
+                    for (const auto& f : packages_[i]->files) {
+                        files.emplace_back(f.name, parts.filePath(QString::number(files.size())));
+                        put(files.back().second, with_numbers(f.name, zip.read(f.name), numbers, uses));
+                    }
+                }
+                write_package_file(to, renumbered(*packages_[i], numbers, sources_[i].path), files);
+            } else {
+                const QString res = client_of(path);
+                if (res.isEmpty() || res == client_of(QString::fromStdString(db_.path()))) {
+                    without << sources_[i].name;
+                    continue;
+                }
+                QString to;
+                for (const char* below : {"/scripts", "/maps"})
+                    for (QDirIterator it(res + below, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
+                        const QString file = it.next();
+                        if (!has_numbers(file)) continue;
+                        QFile in(file);
+                        if (!in.open(QIODevice::ReadOnly)) throw DbError("Could not read " + file.toStdString() + ": " + in.errorString().toStdString());
+                        const QByteArray bytes = in.readAll();
+                        const QString place = "res/" + QDir(res).relativeFilePath(file);
+                        const QByteArray now = with_numbers(place, bytes, numbers, uses);
+                        if (now == bytes) continue;
+                        if (to.isEmpty()) to = fresh(name + " (new numbers)");
+                        put(to + "/" + place, now);
+                    }
+            }
+            for (size_t u = first; u < uses.size(); ++u) uses[u].file = sources_[i].name + ": " + uses[u].file;
+        }
+        QStringList changed, unsure;
+        for (const NumberUse& u : uses) {
+            const QString place = u.file + (u.where.isEmpty() ? "" : ", " + u.where);
+            if (u.table.empty()) unsure << place + ": " + u.text;
+            else (u.changed ? changed : unsure) << QString("%1: %2 %3 -> %4   %5").arg(place, QString::fromStdString(u.table)).arg(u.from).arg(u.to).arg(u.text);
+        }
+        QStringList report{"New numbers"};
+        for (const auto& [key, to] : numbers_)
+            report << QString("%1: %2 %3 -> %4").arg(sources_[static_cast<size_t>(std::get<0>(key))].name, QString::fromStdString(std::get<1>(key))).arg(std::get<2>(key)).arg(to);
+        report << "" << QString("Changed (%1)").arg(changed.size()) << changed << "" << QString("Left as it was; it may mean one of these things (%1)").arg(unsure.size()) << unsure;
+        if (!without.isEmpty()) report << "" << "No client of its own is known for: " + without.join(", ");
+        put(fresh("new numbers.txt"), report.join("\n").toUtf8() + "\n");
+        about_->setText(QString("Saved in %1: %2.\n%3 changed in the files, %4 left for you to look at; new numbers.txt lists them all.%5\nInstall the files of a saved package in the Mods tab.")
+                            .arg(folder, saved.join(", "), counted(static_cast<qulonglong>(changed.size()), "place", "places"), counted(static_cast<qulonglong>(unsure.size()), "place is", "places are"),
+                                 without.isEmpty() ? QString() : "\nNo client of its own is known for " + without.join(", ") + "."));
+    } catch (const DbError& e) {
+        emit editor_.failed(QString::fromUtf8(e.what()));
+        return false;
+    }
     return true;
 }
 
