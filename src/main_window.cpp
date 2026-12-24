@@ -32,7 +32,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     levels_panel_  = new LevelsPanel(*editor_, names_, this);
     review_panel_  = new ReviewPanel(*editor_, names_, this);
     merge_panel_   = new MergePanel(*editor_, names_, this);
-    mods_panel_    = new ModsPanel(db_, this);
+    mods_panel_    = new ModsPanel(*editor_, this);
     patch_panel_   = new PatchLogPanel(db_, this);
     diagram_panel_ = new SchemaDiagramPanel(db_, this);
     loot_panel_    = new LootManagerPanel(*editor_, names_, this);

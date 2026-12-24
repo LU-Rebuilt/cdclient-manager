@@ -10,6 +10,8 @@
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <map>
 
 namespace resource_manager {
 
@@ -21,7 +23,7 @@ struct Busy {
 QString files(qsizetype n) { return n == 1 ? QString("1 file") : QString("%1 files").arg(n); }
 } // namespace
 
-ModsPanel::ModsPanel(DbManager& db, QWidget* parent) : QWidget(parent), db_(db) {
+ModsPanel::ModsPanel(Editor& editor, QWidget* parent) : QWidget(parent), editor_(editor), db_(editor.db()) {
     about_ = new QLabel;
     about_->setWordWrap(true);
     tree_ = new QTreeWidget;
@@ -32,7 +34,7 @@ ModsPanel::ModsPanel(DbManager& db, QWidget* parent) : QWidget(parent), db_(db) 
     for (int c : {1, 2, 3}) tree_->header()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
     install_ = new QPushButton("Install files of a package…");
     remove_ = new QPushButton("Take out");
-    remove_->setToolTip("Brings back the files as they were before the mod");
+    remove_->setToolTip("Its rows and texts go out of the database, its files out of the client, and what they replaced comes back");
     connect(install_, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, "Install the files of a package", {}, "Packages (*.cdpackage *.zip);;All files (*)");
         if (!path.isEmpty()) install(path);
@@ -42,7 +44,7 @@ ModsPanel::ModsPanel(DbManager& db, QWidget* parent) : QWidget(parent), db_(db) 
         while (item && item->parent()) item = item->parent();
         return item ? item->data(0, Qt::UserRole).toString() : QString();
     };
-    connect(remove_, &QPushButton::clicked, this, [=, this] { if (const QString id = chosen(); !id.isEmpty()) remove(id); });
+    connect(remove_, &QPushButton::clicked, this, [=, this] { if (const QString name = chosen(); !name.isEmpty()) remove(name); });
     connect(tree_, &QTreeWidget::currentItemChanged, this, [=, this] { remove_->setEnabled(!chosen().isEmpty()); });
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(install_);
@@ -65,35 +67,57 @@ void ModsPanel::reload() {
     mods_.reset();
     install_->setEnabled(false);
     remove_->setEnabled(false);
-    const QString res = db_.is_open() ? res_folder(db_.path()) : QString();
+    if (!db_.is_open()) {
+        about_->setText("No database is open.");
+        return;
+    }
+    const QString res = res_folder(db_.path());
+    QStringList altered, about;
     if (res.isEmpty()) {
-        about_->setText(db_.is_open() ? "The client's res folder is not known: choose it in the Preview tab of any object." : "No database is open.");
-        return;
-    }
-    QStringList altered;
-    try {
-        mods_.emplace(QFileInfo(res).absolutePath());
-        altered = mods_->altered();
-    } catch (const DbError& e) {
-        mods_.reset();
-        about_->setText(QString::fromUtf8(e.what()));
-        return;
-    }
-    install_->setEnabled(true);
-    // The one that counts is on top
-    for (auto m = mods_->mods().rbegin(); m != mods_->mods().rend(); ++m) {
-        auto* item = new QTreeWidgetItem(tree_, {m->name, m->version, m->author, files(m->files.size())});
-        item->setData(0, Qt::UserRole, m->id);
-        for (auto f = m->files.begin(); f != m->files.end(); ++f) {
-            auto* file = new QTreeWidgetItem(item, {f.key()});
-            for (auto above = mods_->mods().rbegin(); above != m && file->text(3).isEmpty(); ++above)
-                for (auto g = above->files.begin(); g != above->files.end(); ++g)
-                    if (g.key().compare(f.key(), Qt::CaseInsensitive) == 0) file->setText(3, "covered by " + above->name);
-            if (file->text(3).isEmpty() && altered.contains(f.key())) file->setText(3, "changed since");
+        about << "The client's res folder is not known, so only the database is looked at: choose it in the Preview tab of any object.";
+    } else
+        try {
+            mods_.emplace(QFileInfo(res).absolutePath());
+            altered = mods_->altered();
+            about << QString("The mods in the open database and in the files of %1. What their files replace is kept in client_mods beside res, and comes back when a mod is taken out.").arg(mods_->client());
+        } catch (const DbError& e) {
+            mods_.reset();
+            about << QString::fromUtf8(e.what());
         }
+    install_->setEnabled(mods_.has_value());
+    // The one that counts is on top
+    std::map<QString, QTreeWidgetItem*> by_name;
+    if (mods_)
+        for (auto m = mods_->mods().rbegin(); m != mods_->mods().rend(); ++m) {
+            auto* item = new QTreeWidgetItem(tree_, {m->name, m->version, m->author, files(m->files.size())});
+            item->setData(0, Qt::UserRole, m->name);
+            by_name[m->name] = item;
+            for (auto f = m->files.begin(); f != m->files.end(); ++f) {
+                auto* file = new QTreeWidgetItem(item, {f.key()});
+                for (auto above = mods_->mods().rbegin(); above != m && file->text(3).isEmpty(); ++above)
+                    for (auto g = above->files.begin(); g != above->files.end(); ++g)
+                        if (g.key().compare(f.key(), Qt::CaseInsensitive) == 0) file->setText(3, "covered by " + above->name);
+                if (file->text(3).isEmpty() && altered.contains(f.key())) file->setText(3, "changed since");
+            }
+        }
+    const auto merged = db_mods(db_);
+    for (auto m = merged.rbegin(); m != merged.rend(); ++m) {
+        auto*& item = by_name[m->package.name];
+        if (!item) {
+            item = new QTreeWidgetItem(tree_, {m->package.name, m->package.version, m->package.author});
+            item->setData(0, Qt::UserRole, m->package.name);
+        }
+        const QString rows = QString("%1 rows, %2 texts").arg(m->package.rows.size()).arg(m->package.texts.size());
+        item->setText(3, rows + (item->text(3).isEmpty() ? QString() : ", " + item->text(3)));
+        item->setToolTip(0, m->package.about);
+        // By table
+        std::map<std::string, int> tables;
+        for (const auto& x : m->package.rows) ++tables[x.table];
+        int at = 0;
+        for (const auto& [table, count] : tables) item->insertChild(at++, new QTreeWidgetItem({QString::fromStdString(table), "", "", QString("%1 rows").arg(count)}));
     }
-    about_->setText(QString("The files of mods in %1. What they replace is kept in client_mods beside res, and comes back when a mod is taken out. Rows and texts of a package go in through the Merge tab.")
-                        .arg(mods_->client()));
+    if (tree_->topLevelItemCount() == 0) about << "There are none yet. The Merge tab puts packages in.";
+    about_->setText(about.join("\n"));
 }
 
 bool ModsPanel::install(const QString& path, bool ask) {
@@ -147,24 +171,35 @@ bool ModsPanel::install(const QString& path, bool ask) {
 }
 
 bool ModsPanel::remove(const QString& chosen, bool ask) {
-    if (!mods_) return false;
-    const QString id = chosen;
-    QString name;
-    for (const auto& m : mods_->mods())
-        if (m.id == id) name = m.name;
-    if (ask && QMessageBox::question(this, "Take out", QString("Take the files of %1 out of the client? What they replaced comes back.\nIts rows in the database stay; undo or another merge changes those.").arg(name)) != QMessageBox::Yes)
-        return false;
-    QStringList aside;
-    try {
-        Busy busy;
-        aside = mods_->remove(id);
-    } catch (const DbError& e) {
-        reload();
-        emit failed(QString::fromUtf8(e.what()));
-        return false;
+    const QString name = chosen;
+    QString id;
+    if (mods_) for (const auto& m : mods_->mods()) if (m.name == name) id = m.id;
+    const auto merged = db_mods(db_);
+    const bool in_database = std::any_of(merged.begin(), merged.end(), [&](const DbMod& m) { return m.package.name == name; });
+    if (id.isEmpty() && !in_database) return false;
+    if (ask) {
+        QStringList what;
+        if (in_database) what << "Its rows and texts go out of the database, and what they changed gets its value from before. That can be undone.";
+        if (!id.isEmpty()) what << "Its files go out of the client, and what they replaced comes back. Undo does not bring them again.";
+        if (QMessageBox::question(this, "Take out", QString("Take %1 out?\n").arg(name) + what.join("\n")) != QMessageBox::Yes) return false;
     }
+    TakenOut rows;
+    QStringList aside;
+    // The database first: it can say no as a whole
+    if (in_database && !editor_.run("Take out " + name, [&](Batch& b) { rows = take_out(b, name); })) return false;
+    if (!id.isEmpty())
+        try {
+            Busy busy;
+            aside = mods_->remove(id);
+        } catch (const DbError& e) {
+            reload();
+            emit failed(QString::fromUtf8(e.what()));
+            return false;
+        }
     reload();
-    emit status_message(QString("Took out %1.").arg(name) + (aside.isEmpty() ? "" : QString(" %1 changed since the installation; that version is in client_mods/changed.").arg(files(aside.size()))));
+    if (!rows.kept.isEmpty()) about_->setText(about_->text() + "\nChanged since " + name + " came, so left as it was: " + rows.kept.mid(0, 12).join("; ") + (rows.kept.size() > 12 ? "; …" : ""));
+    emit status_message(QString("Took out %1.").arg(name) + (in_database ? QString(" %1 rows, %2 texts.").arg(rows.rows).arg(rows.texts) : QString()) +
+                        (aside.isEmpty() ? "" : QString(" %1 changed since the installation; that version is in client_mods/changed.").arg(files(aside.size()))));
     return true;
 }
 

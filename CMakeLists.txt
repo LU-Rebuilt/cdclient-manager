@@ -108,6 +108,7 @@ add_executable(resource_manager
     src/core/uses.cpp                           src/core/uses.h
     src/panels/uses_view.cpp                    src/panels/uses_view.h
     src/core/package.cpp                        src/core/package.h
+    src/core/db_mods.cpp                        src/core/db_mods.h
     src/core/zip_file.cpp                       src/core/zip_file.h
     src/core/client_mods.cpp                    src/core/client_mods.h
     src/core/server_migration.cpp               src/core/server_migration.h
@@ -224,6 +225,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/uses.cpp
         src/panels/uses_view.cpp                    src/panels/uses_view.h
         src/core/package.cpp
+        src/core/db_mods.cpp
         src/core/zip_file.cpp
         src/core/client_mods.cpp
         src/core/server_migration.cpp

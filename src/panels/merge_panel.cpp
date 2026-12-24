@@ -345,14 +345,55 @@ bool MergePanel::compare() {
                 packages.back().name = sources_[i].name;
             }
             unpacked_ = std::make_unique<QTemporaryDir>();
-            const Unpacked u = unpack(db_, &names_.locale(), packages, unpacked_->path());
+            replaced_.clear();
+            without_.reset();
+            const auto merged = db_mods(db_);
+            for (size_t i = 0; i < packages_.size(); ++i)
+                for (const DbMod& m : merged)
+                    if (packages_[i] && m.package.name == packages_[i]->name) {
+                        replaced_.push_back(m.package.name);
+                        // Its things keep the numbers they have here
+                        const int source = static_cast<int>(i);
+                        for (const auto& [table, map] : m.numbers) for (const auto& [from, to] : map) numbers_.try_emplace({source, table, from}, to);
+                        // One of those can now be the number of something new in the package
+                        for (const auto& [table, all] : packages_[i]->new_numbers) {
+                            std::set<qlonglong> used = all;
+                            for (const auto& [key, to] : numbers_) if (std::get<1>(key) == table) used.insert(to);
+                            for (const auto& [t, column] : numbered_things()) if (t == table) used.merge(numbers_of(db_, t, column));
+                            const Numbers now(numbers_, source);
+                            const auto mapped = now.all().find(table);
+                            if (mapped == now.all().end()) continue;
+                            for (const auto& [from, to] : mapped->second)
+                                if (all.contains(to) && !now.has(table, to)) numbers_[{source, table, to}] = *used.insert(*used.rbegin() + 1).first;
+                        }
+                    }
+            const LocaleFile* text = &names_.locale();
+            if (!replaced_.empty()) {
+                const std::string copy = unpacked_->filePath("without.sqlite").toStdString();
+                db_.copy_to(copy);
+                without_ = std::make_unique<DbManager>();
+                without_->open(copy, false);
+                text_without_ = names_.locale();
+                Batch batch(*without_, text_without_.is_loaded() ? &text_without_ : nullptr);
+                without_->begin();
+                for (const QString& name : replaced_) take_out(batch, name);
+                without_->commit();
+                text = &text_without_;
+            }
+            DbManager& mine = without_ ? *without_ : db_;
+            const Unpacked u = unpack(mine, text, packages, unpacked_->path());
             compared_ = u.sources;
-            plan_ = plan_merge(db_, u.base, compared_, numbers_, &names_.locale(), u.base_text, &u.touched);
+            plan_ = plan_merge(mine, u.base, compared_, numbers_, text, u.base_text, &u.touched);
             plan_.notes = u.notes + plan_.notes;
+            for (const DbMod& m : merged)
+                if (std::find(replaced_.begin(), replaced_.end(), m.package.name) != replaced_.end())
+                    plan_.notes << QString("%1 %2 is in the database already and gives way to this one. The open database is shown here without it.").arg(m.package.name, m.package.version);
             for (size_t i = 0; i < packages_.size(); ++i)
                 if (packages_[i] && !packages_[i]->refused.isEmpty()) plan_.notes << QString("%1 has files that do not go into a client: %2").arg(sources_[i].name, packages_[i]->refused.mid(0, 4).join("; ") + (packages_[i]->refused.size() > 4 ? "; …" : ""));
         } else {
             compared_ = sources_;
+            replaced_.clear();
+            without_.reset();
             plan_ = plan_merge(db_, base_, compared_, numbers_, &names_.locale(), base_text_);
         }
     } catch (const DbError& e) {
@@ -629,7 +670,7 @@ size_t MergePanel::files_to_install() const {
 void MergePanel::give_new_numbers() {
     try {
         Busy busy;
-        numbers_ = new_numbers(db_, compared_, plan_.clashes, numbers_);
+        numbers_ = new_numbers(without_ ? *without_ : db_, compared_, plan_.clashes, numbers_);
     } catch (const DbError& e) {
         emit editor_.failed(QString::fromUtf8(e.what()));
         return;
@@ -661,15 +702,39 @@ bool MergePanel::merge() {
         }
     }
     int rows = 0;
-    if (std::any_of(plan_.items.begin(), plan_.items.end(), [](const MergeItem& i) { return i.choice >= 0; })) {
+    TakenOut before;
+    if (!replaced_.empty() || std::any_of(plan_.items.begin(), plan_.items.end(), [](const MergeItem& i) { return i.choice >= 0; })) {
         merging_ = true;
-        const bool done = editor_.run("Merge databases", [&](Batch& b) { rows = apply_merge(b, plan_); });
+        std::vector<std::pair<ModPackage, Numbers>> mods;
+        try {
+            Busy busy;
+            for (size_t i = 0; i < packages_.size(); ++i) {
+                if (!packages_[i]) continue;
+                const Numbers numbers(numbers_, static_cast<int>(i));
+                mods.emplace_back(renumbered(*packages_[i], numbers, compared_[i].path), numbers);
+            }
+            if (!mods.empty()) prepare_mods(db_);
+        } catch (const DbError& e) {
+            merging_ = false;
+            emit editor_.failed(QString::fromUtf8(e.what()));
+            return false;
+        }
+        const bool done = editor_.run("Merge databases", [&](Batch& b) {
+            for (const QString& name : replaced_) {
+                const TakenOut t = take_out(b, name);
+                before.kept << t.kept;
+                before.rows += t.rows;
+            }
+            if (!mods.empty()) record_mods(b, mods);
+            rows = apply_merge(b, plan_);
+        });
         merging_ = false;
         if (!done) return false;
     }
     forget();
     about_->setText(QString("%1 changed. Undo takes it back as one step%2; Changes & Checks finds references that lead nowhere now.")
-                        .arg(counted(static_cast<qulonglong>(rows), "row", "rows"), install.empty() ? "" : ", but not the installed files: the Mods tab takes those out"));
+                        .arg(counted(static_cast<qulonglong>(rows), "row", "rows"), install.empty() ? "" : ", but not the installed files: the Mods tab takes those out") +
+                    (before.kept.isEmpty() ? QString() : "\nChanged since the older version was merged, so left as it was: " + before.kept.mid(0, 8).join("; ") + (before.kept.size() > 8 ? "; …" : "")));
     emit status_message(QString("Merged: %1 rows changed.").arg(rows));
     for (const QString& path : install) emit install_files(path);
     return true;

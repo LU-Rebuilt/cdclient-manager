@@ -53,7 +53,7 @@ std::vector<TableDiff> compare(DbManager& db, const std::string& before_path) {
         if (!has(now_tables, name) && !name.starts_with("_")) out.push_back({name, "", {}, {}, {}, "The table was removed."});
 
     for (const auto& name : now_tables) {
-        if (name == "_schema_patches" || name == "_patch_log" || name.starts_with("sqlite_")) continue;
+        if (name == "_schema_patches" || name == "_patch_log" || name == "_mods" || name.starts_with("sqlite_")) continue;
         TableDiff diff;
         diff.table = name;
         if (!has(before_tables, name)) {

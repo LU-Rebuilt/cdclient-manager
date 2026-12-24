@@ -5,6 +5,7 @@
 #include "core/editor.h"
 #include "core/merge.h"
 #include "core/number_files.h"
+#include "core/db_mods.h"
 #include "core/package.h"
 #include "core/relations.h"
 
@@ -82,6 +83,11 @@ private:
     std::vector<std::optional<ModPackage>> packages_;  // of each source, if it is one
     std::vector<std::optional<ModPackage>> made_;      // of each database that goes in beside packages
     std::vector<MergeSource> compared_;                // the sources as they were compared
+    // Packages of a mod that is in the database already take its place: compared with a copy of
+    // the database without it
+    std::vector<QString> replaced_;
+    std::unique_ptr<DbManager> without_;
+    LocaleFile text_without_;
     std::unique_ptr<QTemporaryDir> unpacked_;
     NewNumbers numbers_;
     MergePlan plan_;

@@ -51,7 +51,7 @@ void write_fdb(DbManager& db, const std::string& fdb_path) {
         c.open(copy, /*working=*/false);
         std::vector<std::string> own;
         for (const auto& name : c.table_names())
-            if (name == "_schema_patches" || name == "_patch_log") own.push_back(name);
+            if (name == "_schema_patches" || name == "_patch_log" || name == "_mods") own.push_back(name);
         c.exec("PRAGMA foreign_keys = OFF;");
         for (const auto& name : own) c.exec("DROP TABLE " + DbManager::quoted(name) + ";");
     }

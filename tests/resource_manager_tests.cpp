@@ -752,7 +752,7 @@ static void test_mod_list() {
     Editor editor(db, &undo);
     Names names(db);
     MergePanel panel(editor, names);
-    ModsPanel mods(db);
+    ModsPanel mods(editor);
     int installed = 0;
     QObject::connect(&panel, &MergePanel::install_files, &mods, [&](const QString& p) { installed += mods.install(p, false); });
     auto text = [&](const std::string& sql) { return db.first(sql).toString(); };
@@ -782,6 +782,106 @@ static void test_mod_list() {
     CHECK(text("SELECT group_concat(id || name || type, ' ') FROM (SELECT * FROM Objects ORDER BY id);") == "1one at 2two openc 4four at 10new bt 11new at 20minet");
     undo.undo();
     CHECK(compare(db, before).empty());
+}
+
+// Out again with rows and texts, in any order, and a newer version in place of an older one
+static void test_mods_in_database() {
+    QTemporaryDir dir;
+    auto file = [&](const char* name) { return dir.filePath(name).toStdString(); };
+    auto locale = [&](const char* name, const QByteArray& phrases) {
+        QFile out(dir.filePath(name));
+        CHECK(out.open(QIODevice::WriteOnly));
+        out.write("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<localization version=\"1.200000\">\n    <locales count=\"1\">\n        <locale>en_US</locale>\n    </locales>\n    <phrases count=\"9\">\n" + phrases + "    </phrases>\n</localization>\n");
+    };
+    auto phrase = [](const char* id, const char* en) { return QByteArray("        <phrase id=\"") + id + "\">\n            <translation locale=\"en_US\">" + en + "</translation>\n        </phrase>\n"; };
+    {
+        DbManager db;
+        db.open(file("base.sqlite"));
+        db.exec("CREATE TABLE Objects (id INT32, name TEXT4, type TEXT4, scale REAL); INSERT INTO Objects VALUES (1,'one','t',1),(2,'two','t',1),(3,'thr\xC3\xA9\xC3\xA9','t',1);"
+                "CREATE TABLE ObjectSkills (objectTemplate INT32, skillID INT32, castOnType INT32); INSERT INTO ObjectSkills VALUES (1,7,0);");
+        for (const char* to : {"a.sqlite", "a2.sqlite", "b.sqlite", "open.sqlite"}) db.copy_to(file(to));
+    }
+    auto run = [](const std::string& path, const std::string& sql) { DbManager db; db.open(path); db.exec(sql); };
+    const QByteArray one = phrase("Objects_1_name", "One");
+    locale("base.xml", one);
+    locale("open.xml", one);
+    locale("a.xml", phrase("Objects_1_name", "One A") + phrase("Objects_10_name", "New A"));
+    locale("a2.xml", one + phrase("Objects_10_name", "New A2") + phrase("Objects_12_name", "Another"));
+    locale("b.xml", phrase("Objects_1_name", "One B") + phrase("Objects_10_name", "New B"));
+    run(file("a.sqlite"), "UPDATE Objects SET name='one a', scale=2 WHERE id=1; DELETE FROM Objects WHERE id=3; INSERT INTO Objects VALUES (10,'new a','t',1); INSERT INTO ObjectSkills VALUES (10,7,0),(2,7,1);");
+    // The second version no longer takes 3 out or changes 1, and has one thing more: under the number the first got here
+    run(file("a2.sqlite"), "INSERT INTO Objects VALUES (10,'new a2','t',3),(11,'another','t',1); INSERT INTO ObjectSkills VALUES (10,7,0),(11,7,0);");
+    run(file("b.sqlite"), "UPDATE Objects SET name='one b' WHERE id=1; INSERT INTO Objects VALUES (10,'new b','t',1);");
+    auto package = [&](const char* name, const char* from, const char* text, const char* version, const char* to) {
+        ModPackage p = make_package(file("base.sqlite"), file(from), dir.filePath("base.xml"), dir.filePath(text));
+        p.name = name;
+        p.version = version;
+        write_package_file(dir.filePath(to), p, {});
+    };
+    package("A", "a.sqlite", "a.xml", "1", "a.cdpackage");
+    package("A", "a2.sqlite", "a2.xml", "2", "a2.cdpackage");
+    package("B", "b.sqlite", "b.xml", "1", "b.cdpackage");
+
+    DbManager db;
+    db.open(file("open.sqlite"));
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    names.locale().load(dir.filePath("open.xml"));
+    editor.set_locale(&names.locale());
+    ModsPanel mods(editor);
+    const std::string before = file("before.sqlite");
+    db.copy_to(before);
+    auto all = [&] { return db.first("SELECT group_concat(id || name || CAST(scale AS INT), ' ') FROM (SELECT * FROM Objects ORDER BY id);").toString().toStdString(); };
+    auto skills = [&] { return db.first("SELECT group_concat(objectTemplate, ' ') FROM (SELECT * FROM ObjectSkills ORDER BY objectTemplate);").toString().toStdString(); };
+    auto put = [&](std::initializer_list<const char*> files) {
+        MergePanel panel(editor, names);
+        for (const char* f : files) CHECK(panel.add_source(dir.filePath(f)));
+        CHECK(panel.compare());
+        if (!panel.plan().clashes.empty()) panel.give_new_numbers();
+        panel.decide_by_order();
+        CHECK(panel.merge());
+        mods.reload();
+    };
+    const std::string untouched = all();
+    put({"b.cdpackage", "a.cdpackage"});
+    CHECK(all() == "1one a2 2two1 10new b1 11new a1" && skills() == "1 2 11" && names.locale().text("Objects_1_name") == "One A" && names.locale().text("Objects_11_name") == "New A");
+    CHECK(mods.tree()->topLevelItemCount() == 2 && mods.tree()->topLevelItem(0)->text(0) == "A" && db_mods(db).size() == 2);
+    // The one below goes first: what the other put on top stays, and then the first value comes back
+    CHECK(mods.remove("B", false) && all() == "1one a2 2two1 11new a1" && names.locale().text("Objects_10_name").isNull());
+    CHECK(mods.remove("A", false) && all() == untouched && skills() == "1" && names.locale().text("Objects_1_name") == "One" && names.locale().text("Objects_11_name").isNull());
+    CHECK(compare(db, before).empty() && mods.tree()->topLevelItemCount() == 0 && !mods.remove("A", false));
+    undo.undo();
+    undo.undo();
+    CHECK(all() == "1one a2 2two1 10new b1 11new a1" && db_mods(db).size() == 2 && names.locale().text("Objects_1_name") == "One A");
+    // The other way round
+    mods.reload();
+    CHECK(mods.remove("A", false) && all().starts_with("1one b1 ") && mods.remove("B", false) && all() == untouched);
+    undo.undo();
+    undo.undo();
+
+    // Version 2: the same number here for the same thing, a free one for the new, and what it no longer does is as before
+    put({"a2.cdpackage"});
+    CHECK(all() == "1one b1 2two1 3thr\xC3\xA9\xC3\xA9" "1 10new b1 11new a23 12another1" && skills() == "1 11 12");
+    CHECK(names.locale().text("Objects_1_name") == "One B" && names.locale().text("Objects_11_name") == "New A2");
+    CHECK(db_mods(db).size() == 2 && db_mods(db).back().package.version == "2");
+    // Again the same: nothing doubles
+    put({"a2.cdpackage"});
+    CHECK(all() == "1one b1 2two1 3thr\xC3\xA9\xC3\xA9" "1 10new b1 11new a23 12another1" && db_mods(db).size() == 2);
+    // What somebody changed since stays
+    CHECK(editor.set("Objects", db.first("SELECT rowid FROM Objects WHERE id=1;").toLongLong(), "name", "by hand"));
+    CHECK(mods.remove("B", false) && all().starts_with("1by hand1 "));
+    CHECK(mods.remove("A", false) && all() == "1by hand1 2two1 3thr\xC3\xA9\xC3\xA9" "1");
+    // The game never sees the list
+    prepare_mods(db);
+    put({"a.cdpackage"});
+    write_fdb(db, file("out.fdb"));
+    fdb_to_sqlite(file("out.fdb"), file("out.sqlite"));
+    DbManager out;
+    out.open(file("out.sqlite"), false);
+    CHECK(!out.has_table("_mods") && db.has_table("_mods"));
+    while (undo.canUndo()) undo.undo();
+    CHECK(compare(db, before).empty() && db_mods(db).empty());
 }
 
 static void test_zip_and_mods() {
@@ -973,7 +1073,9 @@ static void test_package_files() {
     db.copy_to(there);
     DbManager target;
     target.open(there);
-    ModsPanel panel(target);
+    QUndoStack target_undo;
+    Editor target_editor(target, &target_undo);
+    ModsPanel panel(target_editor);
     QStringList said;
     QObject::connect(&panel, &ModsPanel::failed, [&](const QString& m) { said << m; });
     CHECK(QFileInfo(panel.client()) == QFileInfo(dir.filePath("other")) && panel.install(path, false) && said.isEmpty());
@@ -2333,6 +2435,7 @@ int main(int argc, char** argv) {
     test_package();
     test_skill_numbers();
     test_mod_list();
+    test_mods_in_database();
     test_migration();
     test_zip_and_mods();
     test_package_files();
