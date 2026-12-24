@@ -44,7 +44,8 @@ struct MergeItem {
     std::vector<MergeOption> options;
     bool conflict = false;  // the sources disagree, or the open database has a change of its own
     int choice = -1;        // which option is taken; -1: the open database stays as it is
-    bool decided = false;   // somebody looked at it
+    bool decided = false;   // somebody looked at it,
+    bool by_order = false;  // or decide_by_order() did
 };
 bool same_value(const QVariant& a, const QVariant& b);
 // Give the cell of an Edit, or one cell of the row an Add takes, this value. That is another option
@@ -81,6 +82,9 @@ std::set<qlonglong> numbers_of(DbManager& db, const std::string& table, const st
 // The table of such a thing and those with rows that belong to it alone, with the column that has
 // its number. columns: the tables there are.
 std::vector<std::pair<std::string, std::string>> rows_of_thing(const std::string& table, const std::map<std::string, std::vector<std::string>>& columns);
+
+// Every conflict nobody decided yet: the last source with a change of its own wins. Returns how many.
+int decide_by_order(MergePlan& plan);
 
 // Make the chosen changes. Returns how many rows changed.
 int apply_merge(Batch& batch, const MergePlan& plan);

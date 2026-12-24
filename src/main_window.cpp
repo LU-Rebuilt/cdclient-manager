@@ -75,6 +75,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(mods_panel_, &ModsPanel::status_message, this, &MainWindow::on_status_message);
     connect(mods_panel_, &ModsPanel::failed, this, &MainWindow::show_error);
     connect(merge_panel_, &MergePanel::status_message, this, &MainWindow::on_status_message);
+    connect(merge_panel_, &MergePanel::install_files, mods_panel_, [this](const QString& package) { mods_panel_->install(package, false); });
     connect(record_panel_, &RecordPanel::go_to_row, this, &MainWindow::go_to_row);
     connect(review_panel_, &ReviewPanel::go_to_row, this, &MainWindow::go_to_row);
     connect(editor_, &Editor::changed, this, [this](const std::vector<Change>& changes) {

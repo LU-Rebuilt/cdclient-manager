@@ -4,6 +4,7 @@
 
 #include "core/editor.h"
 #include "core/merge.h"
+#include "core/number_files.h"
 #include "core/package.h"
 #include "core/relations.h"
 
@@ -32,6 +33,7 @@ public:
     bool add_source(const QString& path);
     // The locale.xml of a source (from 0) or of the base (-1), where it is not beside the database.
     void set_text(int source, const QString& path);
+    void move(int source, int by);  // in the list
     bool compare();
     // Take the version of a source (from 0), or keep the open database's (-1), for everything
     // under a row of the tree.
@@ -40,6 +42,7 @@ public:
     // The versions of one row side by side, to put the result together or type it. item: of the
     // plan; -1: the first conflict nobody decided yet.
     void resolve(qsizetype item = -1);
+    void decide_by_order();  // later in the list wins
     bool merge();
     // The files of the sources with the new numbers, in a folder: a package as a whole, of a
     // database the scripts and zones of its client that change. The client itself stays as it is.
@@ -49,10 +52,16 @@ public:
     QTreeWidget* tree() const { return tree_; }
 
 signals:
+    // After a merge: the files of this package belong into the client as well.
+    void install_files(const QString& package);
     void status_message(const QString& msg);
 
 private:
     bool only_packages() const;
+    bool with_packages() const;
+    size_t files_to_install() const;
+    // A package as a file with the new numbers.
+    void write_renumbered(size_t source, const QString& to, const Numbers& numbers, std::vector<NumberUse>& uses) const;
     std::string as_sqlite(const QString& path);
     void show_plan();
     void mark();
@@ -71,6 +80,8 @@ private:
     QString base_file_, base_text_;
     std::vector<MergeSource> sources_;
     std::vector<std::optional<ModPackage>> packages_;  // of each source, if it is one
+    std::vector<std::optional<ModPackage>> made_;      // of each database that goes in beside packages
+    std::vector<MergeSource> compared_;                // the sources as they were compared
     std::unique_ptr<QTemporaryDir> unpacked_;
     NewNumbers numbers_;
     MergePlan plan_;
@@ -80,8 +91,8 @@ private:
     QLineEdit* base_name_;
     QListWidget* list_;
     QLabel* about_;
-    QCheckBox* only_conflicts_;
-    QPushButton *remove_, *text_, *base_text_button_, *compare_, *renumber_, *save_files_, *resolve_, *merge_;
+    QCheckBox *only_conflicts_, *with_files_;
+    QPushButton *remove_, *text_, *base_text_button_, *compare_, *renumber_, *save_files_, *resolve_, *order_, *up_, *down_, *merge_;
     QTreeWidget* tree_;
 };
 

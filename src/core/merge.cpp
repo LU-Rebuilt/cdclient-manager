@@ -548,6 +548,27 @@ void set_result(MergeItem& item, const std::string& column, const QVariant& valu
     if (it == item.options.end()) item.options.push_back(std::move(own));
 }
 
+int decide_by_order(MergePlan& plan) {
+    int count = 0;
+    auto last = [](const MergeOption& o) { return o.from.empty() ? -1 : *std::max_element(o.from.begin(), o.from.end()); };
+    for (size_t from = 0; from < plan.items.size();) {
+        size_t to = from;
+        int edited = -1;  // the last source that changed something in the row, to weigh a removal against
+        for (; to < plan.items.size() && plan.items[to].table == plan.items[from].table && plan.items[to].key == plan.items[from].key; ++to)
+            if (plan.items[to].kind != MergeItem::Kind::Remove)
+                for (const MergeOption& o : plan.items[to].options) edited = std::max(edited, last(o));
+        for (; from < to; ++from) {
+            MergeItem& item = plan.items[from];
+            if (!item.conflict || item.decided) continue;
+            const auto best = std::max_element(item.options.begin(), item.options.end(), [&](const auto& a, const auto& b) { return last(a) < last(b); });
+            item.choice = item.kind == MergeItem::Kind::Remove && last(*best) < edited ? -1 : static_cast<int>(best - item.options.begin());
+            item.decided = item.by_order = true;
+            ++count;
+        }
+    }
+    return count;
+}
+
 int apply_merge(Batch& batch, const MergePlan& plan) {
     DbManager& db = batch.db;
     int changed = 0;

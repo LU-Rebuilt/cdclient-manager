@@ -40,6 +40,11 @@ QString client_of(const QString& database) {
         if (is_res_folder(folder)) return QDir(folder).canonicalPath();
     return {};
 }
+void write_bytes(const QString& path, const QByteArray& bytes) {
+    QDir().mkpath(QFileInfo(path).path());
+    QFile out(path);
+    if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.flush()) throw DbError("Could not write " + path.toStdString() + ": " + out.errorString().toStdString());
+}
 const char* const kFiles = "CDClient databases (*.sqlite *.db *.fdb);;All files (*)";
 const char* const kSourceFiles = "CDClient databases and packages (*.sqlite *.db *.fdb *.cdpackage);;All files (*)";
 } // namespace
@@ -60,10 +65,17 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     connect(base_text_button_, &QPushButton::clicked, this, [=] { ask_text(-1); });
     connect(text_, &QPushButton::clicked, this, [=, this] { if (list_->currentRow() >= 0) ask_text(list_->currentRow()); });
     list_ = new QListWidget;
-    list_->setMaximumHeight(125);
+    list_->setMaximumHeight(170);
     auto* add = new QPushButton("Add files…");
     remove_ = new QPushButton("Remove");
+    up_ = new QPushButton("Up");
+    down_ = new QPushButton("Down");
+    for (auto* b : {up_, down_}) b->setToolTip("Later in the list wins, if you let the order decide a conflict. Files are installed in this order too.");
     compare_ = new QPushButton("Compare");
+    with_files_ = new QCheckBox;
+    with_files_->setChecked(true);
+    order_ = new QPushButton;
+    order_->setToolTip("For every conflict not decided yet, the version that is last in the list is taken, also over the open database's");
     about_ = new QLabel;
     about_->setWordWrap(true);
     about_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -93,9 +105,14 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
         delete list_->takeItem(row);
         sources_.erase(sources_.begin() + row);
         packages_.erase(packages_.begin() + row);
+        made_.erase(made_.begin() + row);
         show_files();
         start_over();
     });
+    connect(up_, &QPushButton::clicked, this, [this] { move(list_->currentRow(), -1); });
+    connect(down_, &QPushButton::clicked, this, [this] { move(list_->currentRow(), 1); });
+    connect(order_, &QPushButton::clicked, this, &MergePanel::decide_by_order);
+    connect(with_files_, &QCheckBox::toggled, this, &MergePanel::mark);
     connect(compare_, &QPushButton::clicked, this, &MergePanel::compare);
     connect(only_conflicts_, &QCheckBox::toggled, this, &MergePanel::show_plan);
     connect(renumber_, &QPushButton::clicked, this, &MergePanel::give_new_numbers);
@@ -122,7 +139,12 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     top->addWidget(base_text_button_);
     top->addWidget(no_base);
     auto* side = new QVBoxLayout;
-    for (auto* b : {add, text_, remove_, compare_}) side->addWidget(b);
+    side->addWidget(add);
+    auto* places = new QHBoxLayout;
+    places->addWidget(up_);
+    places->addWidget(down_);
+    side->addLayout(places);
+    for (auto* b : {text_, remove_, compare_}) side->addWidget(b);
     auto* middle = new QHBoxLayout;
     middle->addWidget(list_, 1);
     middle->addLayout(side);
@@ -131,7 +153,9 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     bottom->addStretch();
     bottom->addWidget(renumber_);
     bottom->addWidget(save_files_);
+    bottom->addWidget(order_);
     bottom->addWidget(resolve_);
+    bottom->addWidget(with_files_);
     bottom->addWidget(merge_);
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
@@ -161,7 +185,7 @@ static QString name_of(const MergeItem& i) {
 
 void MergePanel::remember() {
     for (const MergeItem& i : plan_.items)
-        if (i.decided) decided_[name_of(i)] = i.choice < 0 ? std::nullopt : std::optional(i.options[static_cast<size_t>(i.choice)]);
+        if (i.decided && !i.by_order) decided_[name_of(i)] = i.choice < 0 ? std::nullopt : std::optional(i.options[static_cast<size_t>(i.choice)]);
 }
 
 void MergePanel::recall() {
@@ -195,10 +219,14 @@ void MergePanel::forget() {
     renumber_->hide();
     save_files_->setVisible(!numbers_.empty() && !sources_.empty());
     resolve_->hide();
+    order_->hide();
+    with_files_->hide();
     merge_->hide();
     only_conflicts_->hide();
     compare_->setEnabled(db_.is_open() && !sources_.empty());
     remove_->setEnabled(!sources_.empty());
+    up_->setEnabled(sources_.size() > 1);
+    down_->setEnabled(sources_.size() > 1);
     text_->setEnabled(!sources_.empty());
     base_text_button_->setEnabled(!base_.empty());
 }
@@ -221,6 +249,7 @@ bool MergePanel::set_base(const QString& path) {
     }
     base_file_ = path;
     base_text_ = path.isEmpty() ? QString() : locale_beside(path);
+    made_.assign(sources_.size(), std::nullopt);
     show_files();
     start_over();
     return true;
@@ -244,6 +273,7 @@ bool MergePanel::add_source(const QString& path) {
             if (s.name == source.name) source.name = QFileInfo(path).dir().dirName() + "/" + source.name;
         sources_.push_back(std::move(source));
         packages_.push_back(std::move(package));
+        made_.emplace_back();
     } catch (const DbError& e) {
         emit editor_.failed(QString::fromUtf8(e.what()));
         return false;
@@ -260,7 +290,26 @@ bool MergePanel::only_packages() const {
     return !packages_.empty() && std::all_of(packages_.begin(), packages_.end(), [](const auto& p) { return p.has_value(); });
 }
 
+bool MergePanel::with_packages() const {
+    return std::any_of(packages_.begin(), packages_.end(), [](const auto& p) { return p.has_value(); });
+}
+
+void MergePanel::move(int source, int by) {
+    const int to = source + by;
+    if (source < 0 || to < 0 || source >= list_->count() || to >= list_->count()) return;
+    std::swap(sources_[static_cast<size_t>(source)], sources_[static_cast<size_t>(to)]);
+    std::swap(packages_[static_cast<size_t>(source)], packages_[static_cast<size_t>(to)]);
+    std::swap(made_[static_cast<size_t>(source)], made_[static_cast<size_t>(to)]);
+    list_->insertItem(to, list_->takeItem(source));
+    list_->setCurrentRow(to);
+    show_files();
+    numbers_.clear();  // the first one keeps its numbers. What was decided by hand still holds
+    forget();
+}
+
 void MergePanel::set_text(int source, const QString& path) {
+    if (source < 0) made_.assign(sources_.size(), std::nullopt);
+    else made_.at(static_cast<size_t>(source)).reset();
     (source < 0 ? base_text_ : sources_.at(static_cast<size_t>(source)).text) = path;
     show_files();
     forget();
@@ -268,13 +317,13 @@ void MergePanel::set_text(int source, const QString& path) {
 
 void MergePanel::show_files() {
     auto with = [](const QString& file, const QString& text) { return file + (text.isEmpty() ? QString("   (no game text found)") : "   with " + text); };
-    base_name_->setPlaceholderText(only_packages() ? "not needed: packages know what they were made from"
+    base_name_->setPlaceholderText(with_packages() && !only_packages() ? "needed for the databases in the list, not for the packages" : only_packages() ? "not needed: packages know what they were made from"
                                                    : "not known: every difference then counts as a change, and no row as removed");
     base_name_->setText(base_file_.isEmpty() ? QString() : with(base_file_, base_text_));
     for (int i = 0; i < list_->count(); ++i)
         if (const auto& p = packages_[static_cast<size_t>(i)]) {
             list_->item(i)->setText(QString("Package %1 %2%3: %4, %5").arg(p->name, p->version, p->author.isEmpty() ? "" : " by " + p->author, counted(p->rows.size(), "row", "rows"), counted(p->texts.size(), "text", "texts")) +
-                                    (p->files.empty() ? QString() : QString(", %1 (installed in the Mods tab)").arg(counted(p->files.size(), "file", "files"))));
+                                    (p->files.empty() ? QString() : QString(", %1 for the client").arg(counted(p->files.size(), "file", "files"))));
             list_->item(i)->setToolTip(p->about);
         } else list_->item(i)->setText(with(list_->item(i)->data(Qt::UserRole).toString(), sources_[static_cast<size_t>(i)].text));
 }
@@ -284,21 +333,27 @@ bool MergePanel::compare() {
     Busy busy;
     remember();
     try {
-        if (only_packages()) {
-            unpacked_ = std::make_unique<QTemporaryDir>();
+        if (with_packages()) {
+            // A database is a package as well, once it is known what it was made from
             std::vector<ModPackage> packages;
             for (size_t i = 0; i < packages_.size(); ++i) {
-                packages.push_back(*packages_[i]);
+                if (!packages_[i] && !made_[i]) {
+                    if (base_.empty()) throw DbError("Packages know what they were made from, a whole database does not. Choose above what " + sources_[i].name.toStdString() + " was made from, usually the game's own database.");
+                    made_[i] = make_package(base_, sources_[i].path, base_text_, sources_[i].text);
+                }
+                packages.push_back(packages_[i] ? *packages_[i] : *made_[i]);
                 packages.back().name = sources_[i].name;
             }
+            unpacked_ = std::make_unique<QTemporaryDir>();
             const Unpacked u = unpack(db_, &names_.locale(), packages, unpacked_->path());
-            sources_ = u.sources;
-            plan_ = plan_merge(db_, u.base, sources_, numbers_, &names_.locale(), u.base_text);
+            compared_ = u.sources;
+            plan_ = plan_merge(db_, u.base, compared_, numbers_, &names_.locale(), u.base_text);
             plan_.notes = u.notes + plan_.notes;
+            for (size_t i = 0; i < packages_.size(); ++i)
+                if (packages_[i] && !packages_[i]->refused.isEmpty()) plan_.notes << QString("%1 has files that do not go into a client: %2").arg(sources_[i].name, packages_[i]->refused.mid(0, 4).join("; ") + (packages_[i]->refused.size() > 4 ? "; …" : ""));
         } else {
-            if (std::any_of(packages_.begin(), packages_.end(), [](const auto& p) { return p.has_value(); }))
-                throw DbError("Packages know what they were made from, whole databases do not. Merge one kind first, then the other.");
-            plan_ = plan_merge(db_, base_, sources_, numbers_, &names_.locale(), base_text_);
+            compared_ = sources_;
+            plan_ = plan_merge(db_, base_, compared_, numbers_, &names_.locale(), base_text_);
         }
     } catch (const DbError& e) {
         forget();
@@ -317,7 +372,7 @@ void MergePanel::show_plan() {
     headers << "Your own";
     tree_->setColumnCount(static_cast<int>(headers.size()));
     tree_->setHeaderLabels(headers);
-    tree_->setColumnHidden(kBase, base_.empty() && !only_packages());
+    tree_->setColumnHidden(kBase, base_.empty() && !with_packages());
     tree_->setColumnWidth(kWhere, 380);
     for (int c = 1; c < headers.size(); ++c) tree_->setColumnWidth(c, 190);
 
@@ -464,7 +519,7 @@ void MergePanel::show_plan() {
             const auto& [source, table, number] = key;
             some << QString("%1 %2 is now %3").arg(QString::fromStdString(table)).arg(number).arg(to);
         }
-        about << QString("%1 a new number: %2. The rows that refer to them and the game text have it too. Scripts and zones still have the old one: save them with the new numbers.").arg(counted(numbers_.size(), "thing got", "things got"), some.join(", "));
+        about << QString("%1 a new number: %2. The rows that refer to them and the game text have it too. So do the scripts and zones of packages when they are installed with the merge. In all other files it is still the old one: save them with the new numbers.").arg(counted(numbers_.size(), "thing got", "things got"), some.join(", "));
     }
     about << plan_.notes;
     about_->setText(about.join("\n"));
@@ -474,7 +529,7 @@ void MergePanel::show_plan() {
     save_files_->setVisible(!numbers_.empty());
     resolve_->setVisible(conflicts > 0);
     only_conflicts_->setVisible(!items.empty());
-    merge_->setVisible(!items.empty());
+    merge_->setVisible(!items.empty() || files_to_install() > 0);
     mark();
 }
 
@@ -512,8 +567,15 @@ void MergePanel::mark() {
     const auto left = std::count_if(plan_.items.begin(), plan_.items.end(), [](const MergeItem& i) { return i.conflict && !i.decided; });
     resolve_->setText(left ? QString("Resolve conflicts… (%1 left)").arg(left) : QString("Look at the conflicts again…"));
     const auto chosen = std::count_if(plan_.items.begin(), plan_.items.end(), [](const MergeItem& i) { return i.choice >= 0; });
-    merge_->setText("Merge " + counted(static_cast<qulonglong>(chosen), "change", "changes"));
-    merge_->setEnabled(chosen > 0);
+    order_->setVisible(left > 0);
+    order_->setText("Let the order decide");
+    const size_t files = files_to_install();
+    with_files_->setVisible(files > 0);
+    with_files_->setText(QString("Install their %1 too").arg(counted(files, "file", "files")));
+    with_files_->setToolTip("Into the unpacked client, in the order of the list. What they replace is kept; the Mods tab takes them out again.");
+    const bool install = files > 0 && with_files_->isChecked();
+    merge_->setText(chosen ? "Merge " + counted(static_cast<qulonglong>(chosen), "change", "changes") : install ? QString("Install the files") : QString("Merge 0 changes"));
+    merge_->setEnabled(chosen > 0 || install);
 }
 
 void MergePanel::choose(QTreeWidgetItem* item, int source) {
@@ -528,7 +590,10 @@ void MergePanel::choose(QTreeWidgetItem* item, int source) {
                 change.choice = static_cast<int>(o);
                 found = true;
             }
-        change.decided |= found;
+        if (found) {
+            change.decided = true;
+            change.by_order = false;
+        }
     }
     mark();
 }
@@ -537,7 +602,7 @@ void MergePanel::resolve(qsizetype item) {
     if (plan_.items.empty()) return;
     QStringList names;
     for (const MergeSource& s : sources_) names << s.name;
-    ResolveDialog dialog(db_, names_, plan_, names, !base_.empty() || only_packages(), item, this);
+    ResolveDialog dialog(db_, names_, plan_, names, !base_.empty() || with_packages(), item, this);
     std::map<size_t, QString> titles;
     for (int t = 0; t < tree_->topLevelItemCount(); ++t)
         for (int r = 0; r < tree_->topLevelItem(t)->childCount(); ++r)
@@ -548,10 +613,23 @@ void MergePanel::resolve(qsizetype item) {
     mark();
 }
 
+void MergePanel::decide_by_order() {
+    resource_manager::decide_by_order(plan_);
+    mark();
+}
+
+size_t MergePanel::files_to_install() const {
+    if (res_folder(db_.path()).isEmpty()) return 0;
+    size_t out = 0;
+    for (const auto& p : packages_)
+        if (p) out += p->files.size();
+    return out;
+}
+
 void MergePanel::give_new_numbers() {
     try {
         Busy busy;
-        numbers_ = new_numbers(db_, sources_, plan_.clashes, numbers_);
+        numbers_ = new_numbers(db_, compared_, plan_.clashes, numbers_);
     } catch (const DbError& e) {
         emit editor_.failed(QString::fromUtf8(e.what()));
         return;
@@ -560,15 +638,54 @@ void MergePanel::give_new_numbers() {
 }
 
 bool MergePanel::merge() {
+    // Written before anything changes, so that a package that cannot be read stops it all
+    std::vector<QString> install;
+    QTemporaryDir renumbered_ones;
+    if (with_files_->isChecked() && files_to_install() > 0) {
+        try {
+            Busy busy;
+            for (size_t i = 0; i < packages_.size(); ++i) {
+                if (!packages_[i] || packages_[i]->files.empty()) continue;
+                const Numbers numbers(numbers_, static_cast<int>(i));
+                QString path = list_->item(static_cast<int>(i))->data(Qt::UserRole).toString();
+                if (!numbers.empty()) {
+                    std::vector<NumberUse> uses;
+                    write_renumbered(i, renumbered_ones.filePath(QString("%1.cdpackage").arg(i)), numbers, uses);
+                    path = renumbered_ones.filePath(QString("%1.cdpackage").arg(i));
+                }
+                install.push_back(path);
+            }
+        } catch (const DbError& e) {
+            emit editor_.failed(QString::fromUtf8(e.what()));
+            return false;
+        }
+    }
     int rows = 0;
-    merging_ = true;
-    const bool done = editor_.run("Merge databases", [&](Batch& b) { rows = apply_merge(b, plan_); });
-    merging_ = false;
-    if (!done) return false;
+    if (std::any_of(plan_.items.begin(), plan_.items.end(), [](const MergeItem& i) { return i.choice >= 0; })) {
+        merging_ = true;
+        const bool done = editor_.run("Merge databases", [&](Batch& b) { rows = apply_merge(b, plan_); });
+        merging_ = false;
+        if (!done) return false;
+    }
     forget();
-    about_->setText(QString("%1 changed. Undo takes it back as one step; Changes & Checks finds references that lead nowhere now.").arg(counted(static_cast<qulonglong>(rows), "row", "rows")));
+    about_->setText(QString("%1 changed. Undo takes it back as one step%2; Changes & Checks finds references that lead nowhere now.")
+                        .arg(counted(static_cast<qulonglong>(rows), "row", "rows"), install.empty() ? "" : ", but not the installed files: the Mods tab takes those out"));
     emit status_message(QString("Merged: %1 rows changed.").arg(rows));
+    for (const QString& path : install) emit install_files(path);
     return true;
+}
+
+void MergePanel::write_renumbered(size_t i, const QString& to, const Numbers& numbers, std::vector<NumberUse>& uses) const {
+    QTemporaryDir parts;
+    std::vector<std::pair<QString, QString>> files;
+    if (!packages_[i]->files.empty()) {
+        const ZipReader zip(list_->item(static_cast<int>(i))->data(Qt::UserRole).toString());
+        for (const auto& f : packages_[i]->files) {
+            files.emplace_back(f.name, parts.filePath(QString::number(files.size())));
+            write_bytes(files.back().second, with_numbers(f.name, zip.read(f.name), numbers, uses));
+        }
+    }
+    write_package_file(to, renumbered(*packages_[i], numbers, compared_[i].path), files);
 }
 
 bool MergePanel::save_files(const QString& folder) {
@@ -576,11 +693,6 @@ bool MergePanel::save_files(const QString& folder) {
     QStringList saved, without;
     try {
         Busy busy;
-        auto put = [](const QString& path, const QByteArray& bytes) {
-            QDir().mkpath(QFileInfo(path).path());
-            QFile out(path);
-            if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() || !out.flush()) throw DbError("Could not write " + path.toStdString() + ": " + out.errorString().toStdString());
-        };
         auto file_name = [](QString name) {
             for (QChar& c : name)
                 if (QString("<>:\"/\\|?*").contains(c) || c < ' ') c = '_';
@@ -598,17 +710,7 @@ bool MergePanel::save_files(const QString& folder) {
             const QString path = list_->item(static_cast<int>(i))->data(Qt::UserRole).toString(), name = file_name(sources_[i].name);
             const size_t first = uses.size();
             if (packages_[i]) {
-                const QString to = fresh(name + " (new numbers).cdpackage");
-                QTemporaryDir parts;
-                std::vector<std::pair<QString, QString>> files;
-                if (!packages_[i]->files.empty()) {
-                    const ZipReader zip(path);
-                    for (const auto& f : packages_[i]->files) {
-                        files.emplace_back(f.name, parts.filePath(QString::number(files.size())));
-                        put(files.back().second, with_numbers(f.name, zip.read(f.name), numbers, uses));
-                    }
-                }
-                write_package_file(to, renumbered(*packages_[i], numbers, sources_[i].path), files);
+                write_renumbered(i, fresh(name + " (new numbers).cdpackage"), numbers, uses);
             } else {
                 const QString res = client_of(path);
                 if (res.isEmpty() || res == client_of(QString::fromStdString(db_.path()))) {
@@ -627,7 +729,7 @@ bool MergePanel::save_files(const QString& folder) {
                         const QByteArray now = with_numbers(place, bytes, numbers, uses);
                         if (now == bytes) continue;
                         if (to.isEmpty()) to = fresh(name + " (new numbers)");
-                        put(to + "/" + place, now);
+                        write_bytes(to + "/" + place, now);
                     }
             }
             for (size_t u = first; u < uses.size(); ++u) uses[u].file = sources_[i].name + ": " + uses[u].file;
@@ -643,7 +745,7 @@ bool MergePanel::save_files(const QString& folder) {
             report << QString("%1: %2 %3 -> %4").arg(sources_[static_cast<size_t>(std::get<0>(key))].name, QString::fromStdString(std::get<1>(key))).arg(std::get<2>(key)).arg(to);
         report << "" << QString("Changed (%1)").arg(changed.size()) << changed << "" << QString("Left as it was; it may mean one of these things (%1)").arg(unsure.size()) << unsure;
         if (!without.isEmpty()) report << "" << "No client of its own is known for: " + without.join(", ");
-        put(fresh("new numbers.txt"), report.join("\n").toUtf8() + "\n");
+        write_bytes(fresh("new numbers.txt"), report.join("\n").toUtf8() + "\n");
         about_->setText(QString("Saved in %1: %2.\n%3 changed in the files, %4 left for you to look at; new numbers.txt lists them all.%5\nInstall the files of a saved package in the Mods tab.")
                             .arg(folder, saved.join(", "), counted(static_cast<qulonglong>(changed.size()), "place", "places"), counted(static_cast<qulonglong>(unsure.size()), "place is", "places are"),
                                  without.isEmpty() ? QString() : "\nNo client of its own is known for " + without.join(", ") + "."));

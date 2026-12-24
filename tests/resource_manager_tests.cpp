@@ -655,6 +655,69 @@ static void test_all_new_numbers(const char* path) {
     printf("  new numbers: %d behavior links, %zu columns changed\n", links, moved.size());
 }
 
+// Packages and whole databases in one list, with an order and files
+static void test_mod_list() {
+    QTemporaryDir dir;
+    auto file = [&](const char* name) { return dir.filePath(name).toStdString(); };
+    {
+        DbManager db;
+        db.open(file("base.sqlite"));
+        db.exec("CREATE TABLE Objects (id INT32, name TEXT4, type TEXT4); INSERT INTO Objects VALUES (1,'one','t'),(2,'two','t'),(3,'three','t'),(4,'four','t');");
+        for (const char* to : {"a.sqlite", "b.sqlite", "c.sqlite", "open.sqlite"}) db.copy_to(file(to));
+    }
+    auto run = [](const std::string& path, const char* sql) { DbManager db; db.open(path); db.exec(sql); };
+    run(file("a.sqlite"), "UPDATE Objects SET name='one a' WHERE id=1; DELETE FROM Objects WHERE id=3; UPDATE Objects SET name='four a' WHERE id=4; INSERT INTO Objects VALUES (10,'new a','t');");
+    run(file("b.sqlite"), "UPDATE Objects SET name='one b' WHERE id=1; UPDATE Objects SET name='three b' WHERE id=3; DELETE FROM Objects WHERE id=4; INSERT INTO Objects VALUES (10,'new b','t');");
+    run(file("c.sqlite"), "UPDATE Objects SET type='c' WHERE id=2;");
+    run(file("open.sqlite"), "UPDATE Objects SET name='two open' WHERE id=2; INSERT INTO Objects VALUES (20,'mine','t');");
+    ModPackage pa = make_package(file("base.sqlite"), file("a.sqlite"), {}, {}), pc = make_package(file("base.sqlite"), file("c.sqlite"), {}, {});
+    pa.name = "A";
+    pc.name = "C";
+    auto put = [&](const char* name, const char* text) { QFile f(dir.filePath(name)); CHECK(f.open(QIODevice::WriteOnly) && f.write(text) > 0); };
+    put("a.lua", "-- a");
+    put("c.lua", "-- c");
+    write_package_file(dir.filePath("a.cdpackage"), pa, {{"res/scripts/x.lua", dir.filePath("a.lua")}});
+    write_package_file(dir.filePath("c.cdpackage"), pc, {{"res/scripts/x.lua", dir.filePath("c.lua")}});
+    for (const char* f : {"mesh", "textures", "scripts"}) QDir().mkpath(dir.filePath(QString("res/") + f));
+
+    DbManager db;
+    db.open(file("open.sqlite"));
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    MergePanel panel(editor, names);
+    ModsPanel mods(db);
+    int installed = 0;
+    QObject::connect(&panel, &MergePanel::install_files, &mods, [&](const QString& p) { installed += mods.install(p, false); });
+    auto text = [&](const std::string& sql) { return db.first(sql).toString(); };
+    CHECK(panel.add_source(dir.filePath("a.cdpackage")) && panel.add_source(dir.filePath("b.sqlite")) && panel.add_source(dir.filePath("c.cdpackage")));
+    CHECK(!panel.compare() && panel.set_base(dir.filePath("base.sqlite")) && panel.compare() && panel.compare());
+    CHECK(panel.plan().clashes.size() == 1);
+    panel.give_new_numbers();
+    CHECK(panel.plan().clashes.empty());
+    panel.decide_by_order();
+    CHECK(std::none_of(panel.plan().items.begin(), panel.plan().items.end(), [](const MergeItem& i) { return i.conflict && !i.decided; }));
+    const std::string before = file("before.sqlite");
+    db.copy_to(before);
+    CHECK(panel.merge() && installed == 2);
+    CHECK(text("SELECT group_concat(id || name || type, ' ') FROM (SELECT * FROM Objects ORDER BY id);") == "1one bt 2two openc 3three bt 10new at 11new bt 20minet");
+    auto script = [&] { QFile f(dir.filePath("res/scripts/x.lua")); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+    CHECK(script() == "-- c" && mods.tree()->topLevelItemCount() == 2);
+    undo.undo();
+    CHECK(compare(db, before).empty());
+
+    // The other way round: b first, so a wins, and c's file is under a's
+    panel.move(0, 1);
+    panel.move(1, 1);
+    CHECK(panel.compare());
+    panel.give_new_numbers();
+    panel.decide_by_order();
+    CHECK(panel.merge() && installed == 4 && script() == "-- a");
+    CHECK(text("SELECT group_concat(id || name || type, ' ') FROM (SELECT * FROM Objects ORDER BY id);") == "1one at 2two openc 4four at 10new bt 11new at 20minet");
+    undo.undo();
+    CHECK(compare(db, before).empty());
+}
+
 static void test_zip_and_mods() {
     QTemporaryDir dir;
     auto put = [](const QString& path, const QByteArray& bytes) {
@@ -2164,6 +2227,7 @@ int main(int argc, char** argv) {
     test_merge();
     test_package();
     test_skill_numbers();
+    test_mod_list();
     test_migration();
     test_zip_and_mods();
     test_package_files();

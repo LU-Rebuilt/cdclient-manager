@@ -134,7 +134,10 @@ void ResolveDialog::step(int by) {
     }
 }
 
-void ResolveDialog::decide(size_t item) { plan_.items[item].decided = true; }
+void ResolveDialog::decide(size_t item) {
+    plan_.items[item].decided = true;
+    plan_.items[item].by_order = false;
+}
 
 QVariant ResolveDialog::version(const Line& line, int column, bool& there) const {
     const MergeItem& i = plan_.items[line.item];
