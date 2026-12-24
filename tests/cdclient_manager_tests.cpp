@@ -10,6 +10,8 @@
 #include "zone_files.h"
 #include "checks.h"
 #include "client_files.h"
+#include "client_mods.h"
+#include "zip_file.h"
 #include "item_sources.h"
 #include "lists.h"
 #include "mission_graph.h"
@@ -40,6 +42,7 @@
 #include <QTreeWidget>
 #include <QTemporaryDir>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <algorithm>
 #include <cmath>
@@ -405,6 +408,135 @@ static void test_package() {
     CHECK(panel.add_source(dir.filePath("m.cdpackage")) && panel.compare() && !panel.plan().clashes.empty());
     panel.give_new_numbers();
     CHECK(panel.plan().clashes.empty() && panel.merge() && text("SELECT name FROM Objects WHERE id=6;") == "\"new\" m");
+}
+
+static void test_zip_and_mods() {
+    QTemporaryDir dir;
+    auto put = [](const QString& path, const QByteArray& bytes) {
+        QDir().mkpath(QFileInfo(path).path());
+        QFile f(path);
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    auto get = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("(none)");
+    };
+    auto refused = [](const auto& step) {
+        try { step(); } catch (const DbError&) { return true; }
+        return false;
+    };
+    auto pack = [&](const char* name, std::initializer_list<std::pair<const char*, QByteArray>> files) {
+        ZipWriter out(dir.filePath(name));
+        for (const auto& [n, bytes] : files) out.add(QString::fromUtf8(n), bytes);
+        out.finish();
+        return dir.filePath(name);
+    };
+
+    // Zip
+    QByteArray noise(70000, 0);
+    for (qsizetype i = 0; i < noise.size(); ++i) noise[i] = static_cast<char>((i * 7919 + i / 3) >> 3);
+    const QByteArray long_text = QByteArray("LEGO ").repeated(50000);
+    const QString zip = pack("z.zip", {{"a.txt", long_text}, {"n/\xC3\xBC.bin", noise}, {"empty", ""}});
+    CHECK(ZipReader::is_zip(zip) && QFileInfo(zip).size() < 80000);
+    {
+        const ZipReader in(zip);
+        CHECK(in.entries().size() == 3 && in.read("a.txt") == long_text && in.read(QString::fromUtf8("n/\xC3\xBC.bin")) == noise && in.read("empty").isEmpty());
+        CHECK(!in.has("b") && refused([&] { in.read("b"); }));
+    }
+    // Damaged in any place: an error, or the right content, never something else
+    const QByteArray whole = get(zip);
+    for (qsizetype at = 0; at < whole.size(); at += at < 200 || at > whole.size() - 400 ? 1 : 977) {
+        QByteArray bad = whole;
+        bad[at] = static_cast<char>(bad[at] ^ 0x55);
+        put(dir.filePath("bad.zip"), bad);
+        try {
+            const ZipReader in(dir.filePath("bad.zip"));
+            for (const auto& e : in.entries()) {
+                const QByteArray b = in.read(e.name);
+                CHECK(b == long_text || b == noise || b.isEmpty());
+            }
+        } catch (const DbError&) {}
+        if (at % 50 == 0) {
+            put(dir.filePath("bad.zip"), whole.left(at));
+            CHECK(refused([&] { ZipReader in(dir.filePath("bad.zip")); }));
+        }
+    }
+
+    // Names
+    CHECK(allowed_file("res\\mesh\\My Mod\\hat.nif") == "res/mesh/My Mod/hat.nif" && allowed_file("RES/scripts/x.lua") == "res/scripts/x.lua");
+    for (const char* bad : {"hat.nif", "../res/x.nif", "res/../x.nif", "res/a/../../x", "/res/x", "C:/res/x", "res/C:/x", "res//x", "res/", "res", "locale/locale.xml", "res/x.exe", "res/x.DLL", "res/a.nif.bat",
+                            "res/nul", "res/CON.nif", "res/a./x", "res/a /x", "res/x\n.nif", "res/x:stream", "res/cdclient.fdb", "res/CDClient.sqlite", "res\\..\\boot.cfg"}) {
+        QString why;
+        CHECK(allowed_file(bad, &why).isEmpty() && !why.isEmpty());
+    }
+
+    // Mods
+    const QString client = dir.filePath("client");
+    put(client + "/res/mesh/Hat.NIF", "original hat");
+    put(client + "/res/textures/a.dds", "original a");
+    QFile::setPermissions(client + "/res/mesh/Hat.NIF", QFile::ReadOwner);
+    CHECK(QFile::link(client + "/res/textures/a.dds", client + "/res/textures/link.dds") || true);
+    auto state = [&] {
+        QStringList out;
+        for (QDirIterator i(client + "/res", QDir::Files, QDirIterator::Subdirectories); i.hasNext();) {
+            const QString p = i.next();
+            out << p.mid(client.size()) + "=" + get(p);
+        }
+        out.sort();
+        return out;
+    };
+    const QStringList untouched = state();
+    const QString one = pack("one.zip", {{"res/mesh/hat.nif", "hat 1"}, {"res/mesh/one/new.nif", "new 1"}}), two = pack("two.zip", {{"res/mesh/HAT.nif", "hat 2"}, {"res/textures/a.dds", "original a"}});
+    const ZipReader z1(one), z2(two);
+    const QStringList f1{"res/mesh/hat.nif", "res/mesh/one/new.nif"}, f2{"res/mesh/HAT.nif", "res/textures/a.dds"};
+    {
+        ClientMods mods(client);
+        const auto plan = mods.plan(z1, f1);
+        CHECK(plan.fresh == QStringList{"res/mesh/one/new.nif"} && plan.replaces == QStringList{"res/mesh/hat.nif"} && plan.over.empty());
+        mods.install({"", "One", "1", "A", {}}, z1, f1);
+        CHECK(get(client + "/res/mesh/Hat.NIF") == "hat 1" && get(client + "/res/mesh/one/new.nif") == "new 1" && !QFileInfo::exists(client + "/res/mesh/hat.nif/") && mods.altered().isEmpty());
+        CHECK(QDir(client + "/res/mesh").entryList(QDir::Files).size() == 1);  // the same file, not one more in another case
+        const auto over = mods.plan(z2, f2);
+        CHECK(over.over.size() == 1 && over.over[0].second == "One" && over.same.size() == 1);
+        mods.install({"", "Two", "1", "B", {}}, z2, f2);
+        CHECK(get(client + "/res/mesh/Hat.NIF") == "hat 2");
+    }
+    for (const bool first_below : {true, false}) {  // from the file again, and removed in either order
+        ClientMods mods(client);
+        CHECK(mods.mods().size() == 2 && mods.mods()[0].name == "One");
+        CHECK(mods.remove(mods.mods()[first_below ? 0 : 1].id).isEmpty());
+        CHECK(get(client + "/res/mesh/Hat.NIF") == (first_below ? "hat 2" : "hat 1") && QFileInfo::exists(client + "/res/mesh/one") == !first_below);
+        CHECK(ClientMods(client).mods().size() == 1);
+        CHECK(QDir(client + "/client_mods/files").entryList(QDir::Dirs | QDir::NoDotAndDotDot) == QStringList{mods.mods()[0].id});  // the files of the other one are kept
+        mods.remove(mods.mods()[0].id);
+        CHECK(state() == untouched && mods.mods().empty() && !QFileInfo::exists(client + "/client_mods/original") && QDir(client + "/client_mods/files").isEmpty());
+        if (first_below) {
+            mods.install({"", "One", "1", "A", {}}, z1, f1);
+            mods.install({"", "Two", "1", "B", {}}, z2, f2);
+        }
+    }
+    {   // A new version takes the place of the old one; what was changed by hand is put aside
+        ClientMods mods(client);
+        mods.install({"", "One", "1", "A", {}}, z1, f1);
+        const QString next = pack("next.zip", {{"res/mesh/one/other.nif", "other"}});
+        mods.install({"", "one", "2", "A", {}}, ZipReader(next), {"res/mesh/one/other.nif"});
+        CHECK(mods.mods().size() == 1 && mods.mods()[0].version == "2" && get(client + "/res/mesh/Hat.NIF") == "original hat" && !QFileInfo::exists(client + "/res/mesh/one/new.nif"));
+        put(client + "/res/mesh/one/other.nif", "by hand");
+        CHECK(mods.altered() == QStringList{"res/mesh/one/other.nif"});
+        CHECK(mods.remove(mods.mods()[0].id) == QStringList{"res/mesh/one/other.nif"} && get(client + "/client_mods/changed/res/mesh/one/other.nif") == "by hand" && state() == untouched);
+
+        // What cannot be installed changes nothing: a folder in the way, a bad name, damaged content
+        const QString folder = pack("folder.zip", {{"res/textures/a.dds", "x"}, {"res/mesh", "x"}});
+        CHECK(refused([&] { mods.install({"", "F", "", "", {}}, ZipReader(folder), {"res/textures/a.dds", "res/mesh"}); }) && state() == untouched && mods.mods().empty());
+        CHECK(refused([&] { mods.install({"", "F", "", "", {}}, z1, {"../x"}); }) && refused([&] { mods.install({"", "F", "", "", {}}, z1, {}); }));
+        // A file where a folder is needed: found out while writing, and taken back
+        put(client + "/res/block", "a file");
+        const QStringList with_block = state();
+        const QString blocked = pack("blocked.zip", {{"res/a_first.txt", "x"}, {"res/block/y.txt", "y"}, {"res/mesh/hat.nif", "z"}});
+        CHECK(refused([&] { mods.install({"", "B", "", "", {}}, ZipReader(blocked), {"res/a_first.txt", "res/block/y.txt", "res/mesh/hat.nif"}); }) && state() == with_block && ClientMods(client).mods().empty());
+    }
+    put(client + "/client_mods/state.json", "{");
+    CHECK(refused([&] { ClientMods mods(client); }) && refused([&] { ClientMods mods(dir.path()); }));
 }
 
 // Runs a migration the way the server does; returns the errors it would only log.
@@ -1699,6 +1831,7 @@ int main(int argc, char** argv) {
     test_merge();
     test_package();
     test_migration();
+    test_zip_and_mods();
     test_locale();
     test_encodings();
     test_relations();

@@ -57,6 +57,9 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Sql OpenGL OpenGLWidgets)
 
 # lu_assets brings SQLite (the system's, or its own copy)
 find_package(SQLite3 QUIET)
+if(NOT TARGET ZLIB::ZLIB)  # likewise
+    find_package(ZLIB REQUIRED)
+endif()
 
 # Embed behavior_schema.json as a C byte array
 file(READ ${SKILL_EDITOR}/behavior_schema.json SCHEMA_HEX HEX)
@@ -100,6 +103,8 @@ add_executable(cdclient_manager
     src/panels/animations_view.cpp              src/panels/animations_view.h
     src/core/merge.cpp                          src/core/merge.h
     src/core/package.cpp                        src/core/package.h
+    src/core/zip_file.cpp                       src/core/zip_file.h
+    src/core/client_mods.cpp                    src/core/client_mods.h
     src/core/server_migration.cpp               src/core/server_migration.h
     src/panels/merge_panel.cpp                  src/panels/merge_panel.h
     src/panels/zone_view.cpp                    src/panels/zone_view.h
@@ -147,6 +152,7 @@ target_link_libraries(cdclient_manager PRIVATE
     qt_common
     gl_viewport
     lu_assets
+    ZLIB::ZLIB
     Qt6::Widgets
     Qt6::OpenGL
     Qt6::Sql
@@ -206,6 +212,8 @@ if(PROJECT_IS_TOP_LEVEL)
         src/panels/animations_view.cpp              src/panels/animations_view.h
         src/core/merge.cpp
         src/core/package.cpp
+        src/core/zip_file.cpp
+        src/core/client_mods.cpp
         src/core/server_migration.cpp
         src/panels/merge_panel.cpp                  src/panels/merge_panel.h
         src/panels/zone_view.cpp                    src/panels/zone_view.h
@@ -225,6 +233,6 @@ if(PROJECT_IS_TOP_LEVEL)
         src/loot/simulator_panel.cpp                src/loot/simulator_panel.h
     )
     target_include_directories(cdclient_manager_tests PRIVATE src src/core ${NIF_VIEWER} ${GFX_EDITOR})
-    target_link_libraries(cdclient_manager_tests PRIVATE gl_viewport lu_assets Qt6::Widgets Qt6::OpenGL SQLite::SQLite3)
+    target_link_libraries(cdclient_manager_tests PRIVATE ZLIB::ZLIB gl_viewport lu_assets Qt6::Widgets Qt6::OpenGL SQLite::SQLite3)
     add_test(NAME cdclient_manager_tests COMMAND cdclient_manager_tests)
 endif()
