@@ -178,7 +178,9 @@ void ListsPanel::read() {
     const bool first = model_->columnCount() == 0;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     try {
-        model_->set(read_list(editor_.db(), names_, list));
+        ListRows rows = read_list(editor_.db(), names_, list);
+        if (!rows.note.isEmpty()) about_->setText(QString(list.about) + "\n" + rows.note);
+        model_->set(std::move(rows));
     } catch (const DbError& e) {  // no message box: it may come while the window is drawn
         model_->set({});
         about_->setText("This database does not have what the list needs: " + QString::fromUtf8(e.what()));

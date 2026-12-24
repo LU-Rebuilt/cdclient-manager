@@ -74,6 +74,9 @@ public:
     static QString display(const QVariant& value);
     static QVariant from_text(const ColumnInfo& column, const QString& text);
 
+    // The copy made before the first edit, beside it: "<name>.before-edits.sqlite".
+    static std::string backup_path(const std::string& path);
+
     // Copy the database as it is now, row numbers included.
     void copy_to(const std::string& path);
 

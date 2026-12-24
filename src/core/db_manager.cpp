@@ -1,5 +1,7 @@
 #include "db_manager.h"
 
+#include <QFileInfo>
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -269,6 +271,11 @@ QVariant DbManager::from_text(const ColumnInfo& column, const QString& text) {
     if (!ok) throw DbError(QString("\"%1\" does not fit: %2 takes %3. It was not changed.")
         .arg(text, QString::fromStdString(column.name), want).toStdString());
     return out;
+}
+
+std::string DbManager::backup_path(const std::string& path) {
+    const QFileInfo f(QString::fromStdString(path));
+    return (f.path() + "/" + f.completeBaseName() + ".before-edits.sqlite").toStdString();
 }
 
 void DbManager::copy_to(const std::string& path) {

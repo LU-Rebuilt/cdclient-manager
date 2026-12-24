@@ -189,7 +189,7 @@ QString ReviewPanel::package_text() const {
     const QString now = names_.locale().path();
     if (now.isEmpty() || compared_.empty()) return {};
     const QFileInfo info(now);
-    const QString before = compared_ == backup_ ? info.path() + "/" + info.completeBaseName() + ".before-edits.xml" : locale_beside(QString::fromStdString(compared_));
+    const QString before = compared_ == backup_ ? backup_of_locale(now) : locale_beside(QString::fromStdString(compared_));
     return QFileInfo(before).isFile() && QFileInfo(before) != info ? before : QString();
 }
 

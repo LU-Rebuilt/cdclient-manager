@@ -49,6 +49,11 @@ QString phrase_id(const PhraseKind& kind, qlonglong key) {
     return QString("%1_%2_%3").arg(kind.table).arg(key).arg(kind.suffix);
 }
 
+QString backup_of_locale(const QString& path) {
+    const QFileInfo info(path);
+    return info.path() + "/" + info.completeBaseName() + ".before-edits.xml";
+}
+
 QString locale_beside(const QString& database) {
     const QString folder = QFileInfo(database).absolutePath();
     for (const QString& path : {folder + "/locale.xml", folder + "/../locale/locale.xml"})
@@ -86,8 +91,7 @@ void LocaleFile::set(const QString& id, const QString& language, const QString& 
 }
 
 void LocaleFile::save() {
-    const QFileInfo info(path_);
-    const QString backup = info.path() + "/" + info.completeBaseName() + ".before-edits.xml";
+    const QString backup = backup_of_locale(path_);
     if (!QFileInfo::exists(backup) && !QFile::copy(path_, backup))
         throw DbError("Could not write the backup " + backup.toStdString() + ". The game text was not changed.");
     QSaveFile file(path_);

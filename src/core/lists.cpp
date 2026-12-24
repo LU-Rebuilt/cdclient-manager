@@ -1,4 +1,5 @@
 #include "lists.h"
+#include "checks.h"
 #include "mission_graph.h"
 
 #include <algorithm>
@@ -122,6 +123,13 @@ const std::vector<ListInfo>& lists() {
          " p.playerRadius AS [Radius], p.pcShapeType AS [Shape], p.collisionGroup AS [Collision group], p.static AS [Static], p.boundaryAsset AS [Boundary],"
          " p.id AS [PhysicsComponent] FROM ComponentsRegistry c JOIN Objects o ON o.id=c.id JOIN PhysicsComponent p ON p.id=c.component_id"
          " WHERE c.component_type IN (1,3) ORDER BY o.id"},
+
+        {"What is missing", "Files of objects", "Models, icons, physics and client scripts that are not among the client's files", "", find_missing_files},
+        {"What is missing", "Icons", "Icons that something uses and whose picture is not among the client's files", "", find_missing_icons},
+        {"What is missing", "Translations", "Game text that some languages have and others do not", "", find_missing_texts},
+        {"What is missing", "Names", "Objects, missions and skills that should have a name in the game text (localize is 1) and have none", "", find_nameless},
+        {"What is missing", "Goods in shops", "Vendors that have nothing to sell", "", find_empty_shops},
+        {"What is missing", "Ways to get an item", "Items that nothing in the database gives. A script still can, and many are parts, tests or for game masters", "", find_unobtainable},
     };
     return list;
 }

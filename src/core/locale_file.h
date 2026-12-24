@@ -42,6 +42,8 @@ private:
     QStringList languages_;
 };
 
+// The copy made before the first edit, beside it.
+QString backup_of_locale(const QString& path);
 // The locale.xml that belongs to a database: beside it, or in ../locale as in the client. Empty: none.
 QString locale_beside(const QString& database);
 

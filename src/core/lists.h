@@ -31,6 +31,7 @@ struct ListRows {
     };
     std::vector<Column> columns;
     std::vector<std::vector<QVariant>> rows;  // an invalid QVariant is NULL
+    QString note = {};  // shown with it, e.g. why it is empty
 };
 // Throws DbError, e.g. for a database of another version that lacks a table or column.
 ListRows read_list(DbManager& db, Names& names, const ListInfo& list);

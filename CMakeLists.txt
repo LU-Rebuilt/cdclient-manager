@@ -88,6 +88,7 @@ add_executable(cdclient_manager
     src/core/compare.cpp                        src/core/compare.h
     src/core/locale_file.cpp                    src/core/locale_file.h
     src/core/lists.cpp                          src/core/lists.h
+    src/core/checks.cpp                         src/core/checks.h
     src/core/npc.cpp                            src/core/npc.h
     src/core/minifig.cpp                        src/core/minifig.h
     src/core/item_sources.cpp                   src/core/item_sources.h
@@ -183,6 +184,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/compare.cpp
         src/core/locale_file.cpp
         src/core/lists.cpp
+        src/core/checks.cpp
         src/core/client_files.cpp
         src/panels/preview_view.cpp                 src/panels/preview_view.h
         ${NIF_VIEWER}/nif_gl_widget.cpp         ${NIF_VIEWER}/nif_gl_widget.h

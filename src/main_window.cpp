@@ -132,10 +132,7 @@ void MainWindow::setup_undo_dock() {
     undo_dock_->hide();
 }
 
-std::string MainWindow::backup_path(const std::string& path) {
-    const QFileInfo f(QString::fromStdString(path));
-    return (f.path() + "/" + f.completeBaseName() + ".before-edits.sqlite").toStdString();
-}
+std::string MainWindow::backup_path(const std::string& path) { return DbManager::backup_path(path); }
 
 void MainWindow::show_error(const QString& message) {
     statusBar()->showMessage(message, 10000);

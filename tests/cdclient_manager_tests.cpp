@@ -7,6 +7,7 @@
 #include "fdb_files.h"
 #include "table_model.h"
 #include "zone_files.h"
+#include "checks.h"
 #include "client_files.h"
 #include "item_sources.h"
 #include "lists.h"
@@ -29,6 +30,7 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QPushButton>
+#include <QSettings>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -400,6 +402,78 @@ static void test_package() {
     CHECK(panel.add_source(dir.filePath("m.cdpackage")) && panel.compare() && !panel.plan().clashes.empty());
     panel.give_new_numbers();
     CHECK(panel.plan().clashes.empty() && panel.merge() && text("SELECT name FROM Objects WHERE id=6;") == "\"new\" m");
+}
+
+// What is missing, on a database that was broken on purpose
+static void test_missing(const char* path, const char* res) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("m.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    CHECK(normal_path("..\\\\..\\textures\\\\UI\\x.DDS") == "textures/ui/x.dds");
+    if (res) {  // settings of its own
+        QCoreApplication::setOrganizationName("tests");
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, dir.path());
+        remember_res_folder(res);
+    }
+    DbManager db;
+    db.open(copy);
+    Names names(db);
+    auto fresh = [](const ListRows& list) {
+        std::vector<std::vector<QVariant>> out;
+        for (const auto& row : list.rows)
+            if (row.back().toString() == "since your edits") out.push_back(row);
+        return out;
+    };
+    // Without a backup nothing is called new
+    CHECK(find_unobtainable(db, names).note.contains("no backup") && fresh(find_unobtainable(db, names)).empty());
+    db.copy_to(DbManager::backup_path(copy));
+    CHECK(fresh(find_unobtainable(db, names)).empty() && fresh(find_empty_shops(db, names)).empty());
+
+    // Almost every shop of the game sells something, Kammy Kazei for one
+    const ListRows closed = find_empty_shops(db, names);
+    std::printf("  %zu shops without goods\n", closed.rows.size());
+    CHECK(closed.rows.size() < 10 && std::none_of(closed.rows.begin(), closed.rows.end(), [](const auto& row) { return row[0].toLongLong() == 2419; }));
+
+    // The two ways to find out whether something gives an item agree
+    const auto given = obtainable(db);
+    std::vector<qlonglong> items;
+    db.query("SELECT DISTINCT id FROM ComponentsRegistry WHERE component_type=11 ORDER BY id;", [&](sqlite3_stmt* s) { items.push_back(sqlite3_column_int64(s, 0)); });
+    int differ = 0;
+    for (size_t i = 0; i < items.size(); i += 97) differ += item_sources(db, items[i]).empty() == given.contains(items[i]);
+    CHECK(differ == 0 && items.size() > 5000);
+
+    // Only mission 308 gives the Thinking Hat; a new shop with an empty matrix; an item with a wrong model
+    db.exec("UPDATE Missions SET reward_item1=-1 WHERE id=308 AND reward_item1=6086; UPDATE Missions SET reward_item2=-1 WHERE id=308 AND reward_item2=6086;"
+            "UPDATE Missions SET reward_item3=-1 WHERE id=308 AND reward_item3=6086; UPDATE Missions SET reward_item4=-1 WHERE id=308 AND reward_item4=6086;"
+            "INSERT INTO VendorComponent (id, LootMatrixIndex) VALUES (99999, 999999); INSERT INTO ComponentsRegistry VALUES (6086, 16, 99999);"
+            "INSERT INTO RenderComponent (id, render_asset) VALUES (999999, 'mesh\\no\\such.nif'); UPDATE ComponentsRegistry SET component_id=999999 WHERE id=6086 AND component_type=2;");
+    const auto lost = fresh(find_unobtainable(db, names)), shops = fresh(find_empty_shops(db, names));
+    CHECK(lost.size() == 1 && lost[0][0].toLongLong() == 6086 && shops.size() == 1 && shops[0][0].toLongLong() == 6086);
+    if (res) {
+        const ListRows files = find_missing_files(db, names);
+        const auto wrong = fresh(files);
+        CHECK(wrong.size() == 1 && wrong[0][0].toLongLong() == 6086 && files.rows.front() == wrong[0]);
+        std::printf("  %zu files and %zu icons are not there\n", files.rows.size(), find_missing_icons(db, names).rows.size());
+    }
+
+    const QString text = dir.filePath("locale.xml");
+    {
+        QFile out(text);
+        CHECK(out.open(QIODevice::WriteOnly));
+        out.write("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<localization version=\"1.200000\">\n    <locales count=\"2\">\n        <locale>en_US</locale>\n        <locale>de_DE</locale>\n"
+                  "    </locales>\n    <phrases count=\"2\">\n        <phrase id=\"A\">\n            <translation locale=\"en_US\">a</translation>\n            <translation locale=\"de_DE\">a</translation>\n        </phrase>\n"
+                  "        <phrase id=\"Objects_6086_name\">\n            <translation locale=\"en_US\">Hat</translation>\n        </phrase>\n    </phrases>\n</localization>\n");
+    }
+    names.locale().load(text);
+    CHECK(find_missing_texts(db, names).rows.size() == 1);
+    names.locale().set("A", "de_DE", QString());
+    names.locale().save();
+    const auto untranslated = fresh(find_missing_texts(db, names));
+    CHECK(untranslated.size() == 1 && untranslated[0][0] == "A" && untranslated[0][1] == "de_DE");
+    names.locale().set("Objects_6086_name", "en_US", QString());
+    const auto nameless = fresh(find_nameless(db, names));
+    CHECK(nameless.size() == 1 && nameless[0][1].toLongLong() == 6086);
 }
 
 // Real databases: the open one and another client's
@@ -1464,6 +1538,7 @@ int main(int argc, char** argv) {
         test_real(argv[1]);
         test_loot(argv[1]);
         test_merge_real(argv[1]);
+        test_missing(argv[1], argc > 2 ? argv[2] : nullptr);
         test_records(argv[1]);
         test_npc(argv[1]);
         test_enemy(argv[1]);
