@@ -137,6 +137,11 @@ add_executable(resource_manager
     src/core/client_files.cpp                   src/core/client_files.h
     src/core/client_unpack.cpp                  src/core/client_unpack.h
     src/panels/preview_view.cpp                 src/panels/preview_view.h
+    # Pictures
+    src/core/dds_encoder.cpp                    src/core/dds_encoder.h
+    src/core/pictures.cpp                       src/core/pictures.h
+    src/panels/picture_dialog.cpp               src/panels/picture_dialog.h
+    src/panels/textures_view.cpp                src/panels/textures_view.h
     # The NIF viewer's drawing
     ${NIF_VIEWER}/nif_gl_widget.cpp         ${NIF_VIEWER}/nif_gl_widget.h
     ${NIF_VIEWER}/model_animations.cpp      ${NIF_VIEWER}/model_animations.h
@@ -211,6 +216,10 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/client_files.cpp
         src/core/client_unpack.cpp
         src/panels/preview_view.cpp                 src/panels/preview_view.h
+        src/core/dds_encoder.cpp
+        src/core/pictures.cpp
+        src/panels/picture_dialog.cpp               src/panels/picture_dialog.h
+        src/panels/textures_view.cpp                src/panels/textures_view.h
         ${NIF_VIEWER}/nif_gl_widget.cpp         ${NIF_VIEWER}/nif_gl_widget.h
         ${NIF_VIEWER}/model_animations.cpp      ${NIF_VIEWER}/model_animations.h
         ${GFX_EDITOR}/movie_view.cpp            ${GFX_EDITOR}/movie_view.h

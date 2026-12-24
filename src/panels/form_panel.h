@@ -97,6 +97,7 @@ private:
     QWidget* choice(const Place& p, const Choices& choices);
     QWidget* suggestions(const Place& p);  // text, with the values other rows have
     QWidget* reference(const Place& p, const std::string& table, const std::string& key);
+    QWidget* icon(const Place& p);  // a reference to Icons, with its picture
     QWidget* id_list(const Place& p, const std::string& table);  // "1, 2, 3" with their names
     QWidget* text(const PhraseKind& kind, qlonglong key);
     QWidget* button(const QString& text, std::function<void()> action);

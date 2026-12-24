@@ -2,6 +2,7 @@
 #include "core/goods.h"
 #include "outline_view.h"
 #include "picker.h"
+#include "picture_dialog.h"
 #include "core/client_files.h"
 #include "core/item_sources.h"
 
@@ -353,6 +354,30 @@ QWidget* FormPanel::reference(const Place& p, const std::string& table, const st
     return row;
 }
 
+QWidget* FormPanel::icon(const Place& p) {
+    auto* picture = new QLabel;
+    picture->setFixedSize(48, 48);
+    picture->setAlignment(Qt::AlignCenter);
+    auto* fresh = button("New picture…", [=, this] { ask_new_icon(this, editor_, p.table, p.rowid, p.column); });
+    fresh->setToolTip("From a PNG, JPG, BMP, TGA or DDS: makes the game's file, and a new row of Icons for it");
+    auto* save = button("Save as PNG…", [=, this] { save_icon(this, editor_, p.table, p.rowid, p.column); });
+    auto refresh = [=, this] {
+        const QImage image = read_dds(icon_file(db_, p.table, p.rowid, p.column));
+        picture->setPixmap(image.isNull() ? QPixmap() : QPixmap::fromImage(image).scaled(48, 48, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        save->setEnabled(!image.isNull());
+    };
+    refresh();
+    refresh_.push_back(refresh);
+    auto* buttons = row_of({fresh, save});
+    static_cast<QHBoxLayout*>(buttons->layout())->addStretch();
+    auto* right = new QWidget;
+    auto* lines = new QVBoxLayout(right);
+    lines->setContentsMargins(0, 0, 0, 0);
+    lines->addWidget(reference(p, "Icons", "IconID"));
+    lines->addWidget(buttons);
+    return row_of({picture, right});
+}
+
 QWidget* FormPanel::id_list(const Place& p, const std::string& table) {
     auto* edit = line(p, "Numbers with commas between them");
     auto* names = new QLabel;
@@ -467,7 +492,7 @@ void FormPanel::build_mission() {
     add(form, "Name", text(phrase_kind("Missions", "name"), key_));
     add(form, "Kind", choice(at("isMission"), {{1, "Mission"}, {0, "Achievement"}}));
     add(form, "Type", row_of({suggestions(at("defined_type")), new QLabel("in"), suggestions(at("defined_subtype"))}));
-    add(form, "Icon", reference(at("missionIconID"), "Icons", "IconID"));
+    add(form, "Icon", icon(at("missionIconID")));
     add(form, "Needs these first", id_list(at("prereqMissionID"), "Missions"));
     add(form, "", row_of({flag(at("repeatable"), "Can be repeated"), new QLabel("again after"), line(at("cooldownTime"), "Missions.cooldownTime"),
                           flag(at("isRandom"), "Chosen at random"), new QLabel("from"), line(at("randomPool"), "Numbers of missions")}));
@@ -528,7 +553,8 @@ void FormPanel::build_mission() {
             else add(form, t ? t->param_label : "taskParam1", line(part("taskParam1")));
         }
         add(form, t ? t->count_label : "targetValue", line(part("targetValue")));
-        add(form, "Icon", reference(part("IconID"), "Icons", "IconID"));
+        add(form, "Icon", icon(part("IconID")));
+        add(form, "Large icon", icon(part("largeTaskIconID")));
     }
     auto* kinds = new QuietCombo;
     for (const TaskType& t : task_types()) kinds->addItem(t.name, t.type);
@@ -562,7 +588,8 @@ void FormPanel::build_mission() {
     form = group("What is said");
     for (const PhraseKind& k : phrase_kinds())
         if (std::string(k.table) == "MissionText") add(form, k.label, text(k, key_));
-    if (!rowid_of("MissionText", "id", key_))
+    if (const auto said = rowid_of("MissionText", "id", key_)) add(form, "Icon when turned in", icon({"MissionText", *said, "turnInIconID"}));
+    else
         form->addRow("", button("Add the MissionText row (animations and sounds)", [this] { editor_.insert("MissionText", {{"id", key_}, {"localize", 1}}); }));
 }
 
@@ -634,7 +661,7 @@ void FormPanel::build_item() {
         form = group("Look");
         shared(form, render);
         add(form, "Model", line({"RenderComponent", *look, "render_asset"}));
-        add(form, "Icon", reference({"RenderComponent", *look, "IconID"}, "Icons", "IconID"));
+        add(form, "Icon", icon({"RenderComponent", *look, "IconID"}));
         add(form, "Icon file", line({"RenderComponent", *look, "icon_asset"}));
     }
 
@@ -1020,7 +1047,7 @@ void FormPanel::build_set() {
     add(form, "Name", text(phrase_kind("ItemSets", "kitName"), key_));
     add(form, "Faction", choice(at("kitType"), {{1, "Sentinels"}, {2, "Assembly"}, {3, "Paradox"}, {4, "Venture League"}, {5, "Others"}, {0, "Ninjago"}}));
     add(form, "Rank", choice(at("kitRank"), {{0, "none"}, {1, "1"}, {2, "2"}, {3, "3"}}));
-    add(form, "Icon", reference(at("kitImage"), "Icons", "IconID"));
+    add(form, "Icon", icon(at("kitImage")));
     add(form, "Only with feature", suggestions(at("gate_version")));
 
     form = group("Pieces");

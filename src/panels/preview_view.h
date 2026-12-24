@@ -19,6 +19,9 @@ namespace lu::assets { struct NifFile; }
 
 namespace resource_manager {
 
+class Editor;
+class TexturesView;
+
 class PreviewView : public QWidget {
     Q_OBJECT
 public:
@@ -26,6 +29,11 @@ public:
     void show_object(qlonglong object);
     // One that is not in the database yet
     void show_minifig(const MinifigLook& look);
+    // Below the model: its textures, to save and to replace.
+    void add_textures(Editor& editor);
+    TexturesView* textures() const { return textures_; }
+    // Files of the client changed: read them again next time.
+    void files_changed() { stale_ = true; }
     // The model on screen, or empty; and why there is none.
     const QString& model() const { return model_; }
     QString message() const { return message_->text(); }
@@ -53,6 +61,9 @@ private:
     std::optional<std::pair<int, std::optional<QColor>>> painted_;  // what the model shown has
     std::vector<nif_viewer::ModelAnimation> list_;
     nif_viewer::AnimationFinder finder_;
+
+    bool stale_ = false;
+    TexturesView* textures_ = nullptr;
 
     QVBoxLayout* layout_;
     nif_viewer::NifGLWidget* gl_ = nullptr;  // made when there is something to draw
