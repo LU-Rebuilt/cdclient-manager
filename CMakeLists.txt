@@ -151,7 +151,7 @@ add_executable(resource_manager
     ${SKILL_EDITOR}/undo_commands.cpp          ${SKILL_EDITOR}/undo_commands.h
     ${SKILL_EDITOR}/zoomable_view.h
 )
-target_compile_definitions(resource_manager PRIVATE RESOURCE_MANAGER_VERSION="${PROJECT_VERSION}-beta.2")
+target_compile_definitions(resource_manager PRIVATE RESOURCE_MANAGER_VERSION="${PROJECT_VERSION}-beta.3")
 target_link_libraries(resource_manager PRIVATE
     qt_common
     gl_viewport
