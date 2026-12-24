@@ -103,16 +103,14 @@ QString ClientMods::inside(const QString& path) const {
     QString at = client_;
     const QStringList parts = path.split('/');
     for (qsizetype i = 0; i < parts.size(); ++i) {
-        QString next = at + "/" + parts[i];
-        if (!QFileInfo::exists(next)) {
-            bool found = false;
-            for (const QString& e : QDir(at).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden))
-                if (e.compare(parts[i], Qt::CaseInsensitive) == 0) {
-                    next = at + "/" + e;
-                    found = true;
-                }
-            if (!found) return at + "/" + parts.mid(i).join('/');  // new from here on
+        // As it is spelled there. On Windows and macOS a file exists under any case, so asking
+        // whether it does would not tell, and it would come back under another name
+        QString name;
+        for (const QString& e : QDir(at).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden)) {
+            if (e.compare(parts[i], Qt::CaseInsensitive) == 0 && name != parts[i]) name = e;  // the exact one, if both are there
         }
+        if (name.isEmpty()) return at + "/" + parts.mid(i).join('/');  // new from here on
+        const QString next = at + "/" + name;
         // A link could lead out of the client
         if (i + 1 < parts.size() && QFileInfo(next).isSymLink() && !QFileInfo(next).canonicalFilePath().startsWith(QFileInfo(client_).canonicalFilePath() + "/"))
             throw DbError(next.toStdString() + " leads out of the client.");
