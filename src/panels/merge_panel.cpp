@@ -3,6 +3,7 @@
 #include "core/fdb_files.h"
 #include "core/number_files.h"
 #include "core/zip_file.h"
+#include "resolve_dialog.h"
 
 #include <QApplication>
 #include <QDir>
@@ -21,7 +22,7 @@
 namespace resource_manager {
 
 namespace {
-enum Role { FromRole = Qt::UserRole, ToRole, LeafRole };  // the items of the plan under a row; whether it is one of them
+enum Role { FromRole = Qt::UserRole, ToRole, LeafRole, NameRole };  // the items of the plan under a row; whether it is one of them, and its text
 enum { kWhere, kBase, kMine, kSources };
 constexpr size_t kShown = 1500;  // rows per table
 
@@ -71,6 +72,8 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     renumber_->setToolTip("The first database that has a number keeps it. In the others the thing gets a free number, there and in the rows that refer to it.");
     save_files_ = new QPushButton("Save files with the new numbers…");
     save_files_->setToolTip("Scripts, triggers and zones name skills by number as well. Saves the packages, and the files of the other databases' clients that change, with the new numbers.");
+    resolve_ = new QPushButton;
+    resolve_->setToolTip("One row after another, with every version side by side: take one, mix them, or type a value of your own. A double-click on a change opens it there.");
     merge_ = new QPushButton;
     tree_ = new QTreeWidget;
     tree_->setAlternatingRowColors(true);
@@ -91,8 +94,7 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
         sources_.erase(sources_.begin() + row);
         packages_.erase(packages_.begin() + row);
         show_files();
-        numbers_.clear();
-        forget();
+        start_over();
     });
     connect(compare_, &QPushButton::clicked, this, &MergePanel::compare);
     connect(only_conflicts_, &QCheckBox::toggled, this, &MergePanel::show_plan);
@@ -101,9 +103,14 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
         const QString folder = QFileDialog::getExistingDirectory(this, "Where to save the files");
         if (!folder.isEmpty()) save_files(folder);
     });
+    connect(resolve_, &QPushButton::clicked, this, [this] { resolve(); });
     connect(merge_, &QPushButton::clicked, this, &MergePanel::merge);
     connect(tree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int column) {
-        if (column >= kMine) choose(item, column - kSources);
+        if (column >= kMine) choose(item, column == tree_->columnCount() - 1 ? kOwn : column - kSources);
+    });
+    connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
+        while (item && !item->data(0, ToRole).isValid()) item = item->parent();
+        if (item && item->parent()) resolve(item->data(0, FromRole).toLongLong());
     });
     // A comparison only holds for what it was made from
     connect(&editor_, &Editor::changed, this, [this] { if (!merging_ && !plan_.items.empty()) forget(); });
@@ -124,6 +131,7 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     bottom->addStretch();
     bottom->addWidget(renumber_);
     bottom->addWidget(save_files_);
+    bottom->addWidget(resolve_);
     bottom->addWidget(merge_);
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
@@ -136,16 +144,57 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
 }
 
 void MergePanel::reload() {
+    start_over();
+}
+
+void MergePanel::start_over() {
     numbers_.clear();
     forget();
+    decided_.clear();
+}
+
+static QString name_of(const MergeItem& i) {
+    QString out = QString("%1\x1f%2\x1f%3").arg(QString::fromStdString(i.table)).arg(static_cast<int>(i.kind)).arg(QString::fromStdString(i.column));
+    for (const auto& [column, value] : i.key) out += QChar(0x1f) + shown(value);
+    return out;
+}
+
+void MergePanel::remember() {
+    for (const MergeItem& i : plan_.items)
+        if (i.decided) decided_[name_of(i)] = i.choice < 0 ? std::nullopt : std::optional(i.options[static_cast<size_t>(i.choice)]);
+}
+
+void MergePanel::recall() {
+    if (decided_.empty()) return;
+    for (MergeItem& i : plan_.items) {
+        const auto it = decided_.find(name_of(i));
+        if (it == decided_.end()) continue;
+        if (!it->second) {
+            i.choice = -1;
+            i.decided = true;
+            continue;
+        }
+        const MergeOption& was = *it->second;
+        auto equal = [&](const MergeOption& o) {
+            return same_value(o.value, was.value) && o.row.size() == was.row.size() &&
+                   std::equal(o.row.begin(), o.row.end(), was.row.begin(), [](const auto& a, const auto& b) { return a.first == b.first && same_value(a.second, b.second); });
+        };
+        const auto o = std::find_if(i.options.begin(), i.options.end(), equal);
+        if (o == i.options.end() && was.from != std::vector<int>{kOwn}) continue;  // that version is another one now
+        i.choice = static_cast<int>(o - i.options.begin());
+        if (o == i.options.end()) i.options.push_back(was);
+        i.decided = true;
+    }
 }
 
 void MergePanel::forget() {
+    remember();
     plan_ = {};
     tree_->clear();
     about_->setText("Add the databases or packages whose changes should go into the open database.");
     renumber_->hide();
     save_files_->setVisible(!numbers_.empty() && !sources_.empty());
+    resolve_->hide();
     merge_->hide();
     only_conflicts_->hide();
     compare_->setEnabled(db_.is_open() && !sources_.empty());
@@ -173,8 +222,7 @@ bool MergePanel::set_base(const QString& path) {
     base_file_ = path;
     base_text_ = path.isEmpty() ? QString() : locale_beside(path);
     show_files();
-    numbers_.clear();
-    forget();
+    start_over();
     return true;
 }
 
@@ -204,8 +252,7 @@ bool MergePanel::add_source(const QString& path) {
     list_->setCurrentRow(list_->count() - 1);
     list_->item(list_->count() - 1)->setData(Qt::UserRole, path);
     show_files();
-    numbers_.clear();
-    forget();
+    start_over();
     return true;
 }
 
@@ -235,6 +282,7 @@ void MergePanel::show_files() {
 bool MergePanel::compare() {
     if (!db_.is_open() || sources_.empty()) return false;
     Busy busy;
+    remember();
     try {
         if (only_packages()) {
             unpacked_ = std::make_unique<QTemporaryDir>();
@@ -257,6 +305,7 @@ bool MergePanel::compare() {
         about_->setText(QString::fromUtf8(e.what()));
         return false;
     }
+    recall();
     show_plan();
     return true;
 }
@@ -265,6 +314,7 @@ void MergePanel::show_plan() {
     tree_->clear();
     QStringList headers{"Where", "Made from", "Open database"};
     for (const MergeSource& s : sources_) headers << s.name;
+    headers << "Your own";
     tree_->setColumnCount(static_cast<int>(headers.size()));
     tree_->setHeaderLabels(headers);
     tree_->setColumnHidden(kBase, base_.empty() && !only_packages());
@@ -349,13 +399,13 @@ void MergePanel::show_plan() {
                     leaf->setText(kBase, item.has_base ? cell(item.base) : name == kGameText ? QString("not known") : QString("no such row"));
                     leaf->setText(kMine, cell(item.mine));
                     for (const MergeOption& o : item.options)
-                        for (int s : o.from) leaf->setText(kSources + s, cell(o.value));
+                        for (int s : o.from) if (s >= 0) leaf->setText(kSources + s, cell(o.value));
                 } else {
                     if (leaf != row) leaf->setText(kWhere, "the row");
                     leaf->setText(kBase, item.has_base ? "there" : "not there");
                     leaf->setText(kMine, item.has_mine ? "there" : "not there");
                     for (const MergeOption& o : item.options) {
-                        for (int s : o.from) leaf->setText(kSources + s, item.kind == MergeItem::Kind::Add ? "new" : "removed");
+                        for (int s : o.from) if (s >= 0) leaf->setText(kSources + s, item.kind == MergeItem::Kind::Add ? "new" : "removed");
                     }
                     if (item.kind == MergeItem::Kind::Add && !item.options.empty())
                         for (size_t c = 0; c < item.options.front().row.size(); ++c) {
@@ -366,13 +416,14 @@ void MergePanel::show_plan() {
                                 for (const auto& [n, value] : o.row)
                                     if (n == column)
                                         for (int s : o.from) {
+                                            if (s < 0) continue;
                                             cell->setText(kSources + s, shown(value));
                                             any |= value.isValid();
                                         }
                             if (!any) delete cell;
                         }
                 }
-                if (item.conflict) leaf->setText(kWhere, "⚠ " + leaf->text(kWhere));
+                leaf->setData(0, NameRole, leaf->text(kWhere));
                 for (int c = kBase; c < tree_->columnCount(); ++c) leaf->setToolTip(c, leaf->text(c));
             }
             if (row->childCount() && row->data(0, LeafRole).toBool() == false) row->setExpanded(true);
@@ -397,7 +448,7 @@ void MergePanel::show_plan() {
     QStringList about;
     if (items.empty()) about << "Nothing in them is new to the open database.";
     else about << QString("%1, %2 of them in conflict (⚠): there the open database stays as it is until you choose. Click a cell to take that version; "
-                          "a click on the line of a row or a table is for everything in it. What is taken is marked.").arg(counted(items.size(), "change", "changes")).arg(conflicts);
+                          "a click on the line of a row or a table is for everything in it. A double-click shows the row on its own, to mix versions or type a value. What is taken is marked.").arg(counted(items.size(), "change", "changes")).arg(conflicts);
     if (!plan_.clashes.empty()) {
         QStringList some;
         for (const NumberClash& c : plan_.clashes) {
@@ -421,6 +472,7 @@ void MergePanel::show_plan() {
     renumber_->setVisible(changeable > 0);
     renumber_->setText("Give new numbers to " + counted(static_cast<qulonglong>(changeable), "thing", "things"));
     save_files_->setVisible(!numbers_.empty());
+    resolve_->setVisible(conflicts > 0);
     only_conflicts_->setVisible(!items.empty());
     merge_->setVisible(!items.empty());
     mark();
@@ -428,19 +480,37 @@ void MergePanel::show_plan() {
 
 void MergePanel::mark() {
     const QBrush taken = palette().brush(QPalette::Highlight), on_taken = palette().brush(QPalette::HighlightedText);
+    bool own_there = false;
     for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
         if (!(*it)->data(0, LeafRole).toBool()) continue;
         const MergeItem& item = plan_.items[(*it)->data(0, FromRole).toULongLong()];
-        for (int c = kMine; c < tree_->columnCount(); ++c) {
+        const int last = tree_->columnCount() - 1;
+        if (item.conflict) (*it)->setText(kWhere, (item.decided ? "✓ " : "⚠ ") + (*it)->data(0, NameRole).toString());
+        const MergeOption* own = own_option(item);
+        own_there |= own != nullptr;
+        const bool is_row = item.kind != MergeItem::Kind::Edit;
+        (*it)->setText(last, !own ? QString() : is_row ? QString("new") : !own->value.isValid() && item.table == kGameText ? QString("no text") : shown(own->value));
+        (*it)->setToolTip(last, (*it)->text(last));
+        for (int c = 0; is_row && c < (*it)->childCount(); ++c) {
+            QTreeWidgetItem* cell = (*it)->child(c);
+            cell->setText(last, {});
+            if (own)
+                for (const auto& [name, value] : own->row)
+                    if (cell->text(kWhere) == QString::fromStdString(name)) cell->setText(last, shown(value));
+        }
+        for (int c = kMine; c <= last; ++c) {
             bool on = item.choice < 0 && c == kMine;
             if (item.choice >= 0 && c >= kSources) {
                 const auto& from = item.options[static_cast<size_t>(item.choice)].from;
-                on = std::find(from.begin(), from.end(), c - kSources) != from.end();
+                on = std::find(from.begin(), from.end(), c == last ? kOwn : c - kSources) != from.end();
             }
             (*it)->setBackground(c, on ? taken : QBrush());
             (*it)->setForeground(c, on ? on_taken : QBrush());
         }
     }
+    tree_->setColumnHidden(tree_->columnCount() - 1, !own_there);
+    const auto left = std::count_if(plan_.items.begin(), plan_.items.end(), [](const MergeItem& i) { return i.conflict && !i.decided; });
+    resolve_->setText(left ? QString("Resolve conflicts… (%1 left)").arg(left) : QString("Look at the conflicts again…"));
     const auto chosen = std::count_if(plan_.items.begin(), plan_.items.end(), [](const MergeItem& i) { return i.choice >= 0; });
     merge_->setText("Merge " + counted(static_cast<qulonglong>(chosen), "change", "changes"));
     merge_->setEnabled(chosen > 0);
@@ -451,10 +521,30 @@ void MergePanel::choose(QTreeWidgetItem* item, int source) {
     if (!item) return;
     for (size_t i = item->data(0, FromRole).toULongLong(); i < item->data(0, ToRole).toULongLong(); ++i) {
         MergeItem& change = plan_.items[i];
-        if (source < 0) change.choice = -1;
+        if (source == -1) change.choice = -1;
+        bool found = source == -1;
         for (size_t o = 0; o < change.options.size(); ++o)
-            if (std::find(change.options[o].from.begin(), change.options[o].from.end(), source) != change.options[o].from.end()) change.choice = static_cast<int>(o);
+            if (std::find(change.options[o].from.begin(), change.options[o].from.end(), source) != change.options[o].from.end()) {
+                change.choice = static_cast<int>(o);
+                found = true;
+            }
+        change.decided |= found;
     }
+    mark();
+}
+
+void MergePanel::resolve(qsizetype item) {
+    if (plan_.items.empty()) return;
+    QStringList names;
+    for (const MergeSource& s : sources_) names << s.name;
+    ResolveDialog dialog(db_, names_, plan_, names, !base_.empty() || only_packages(), item, this);
+    std::map<size_t, QString> titles;
+    for (int t = 0; t < tree_->topLevelItemCount(); ++t)
+        for (int r = 0; r < tree_->topLevelItem(t)->childCount(); ++r)
+            if (const auto* row = tree_->topLevelItem(t)->child(r); row->data(0, FromRole).isValid())
+                titles[row->data(0, FromRole).toULongLong()] = row->data(0, LeafRole).toBool() ? row->data(0, NameRole).toString() : row->text(kWhere);
+    dialog.set_titles(std::move(titles));
+    dialog.exec();
     mark();
 }
 

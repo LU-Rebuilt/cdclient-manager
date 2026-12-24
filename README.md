@@ -58,6 +58,7 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
 - Names come from the client's `locale.xml` when it is found beside the database, in `../locale/`, or loaded from the File menu. Text edits are written to that file at once, and only the edited phrases change. The first edit makes a copy, `locale.before-edits.xml`
 - *Merge* takes a database's game text from the `locale.xml` beside it or in `../locale/`, or from one you choose
 - *Changes & Checks* and the SQL files cover the database, not the game text
+- For a conflict *Merge* shows every version of the row side by side. Take one, mix them column by column, or type a value of your own. Until something is chosen the open database stays as it is, and what you decided is kept when you compare again
 - When two mods gave one new number to different things, *Merge* gives one of them another. Skills and behaviors take everything along that names them: other behaviors, items, item sets, buffs, missions, and the game text. *Save files with the new numbers* does the same for scripts, triggers and zones, in a copy; `new numbers.txt` beside it lists every change and every place in a script that has such a number but may mean something else
 
 ## Building

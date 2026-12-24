@@ -25,6 +25,8 @@ struct MergeSource {
     QString text = {}; // its locale.xml, or empty
 };
 
+inline constexpr int kOwn = -2;  // in MergeOption.from: put together or typed by hand
+
 struct MergeOption {
     QVariant value;        // Edit: the cell
     RowValues row;         // Add: the row, with the columns the open database has
@@ -42,7 +44,13 @@ struct MergeItem {
     std::vector<MergeOption> options;
     bool conflict = false;  // the sources disagree, or the open database has a change of its own
     int choice = -1;        // which option is taken; -1: the open database stays as it is
+    bool decided = false;   // somebody looked at it
 };
+bool same_value(const QVariant& a, const QVariant& b);
+// Give the cell of an Edit, or one cell of the row an Add takes, this value. That is another option
+// if no version is like it, and replaces the last one made this way.
+void set_result(MergeItem& item, const std::string& column, const QVariant& value);
+const MergeOption* own_option(const MergeItem& item);  // or nullptr
 
 // Two databases gave the same new number to different things.
 struct NumberClash {

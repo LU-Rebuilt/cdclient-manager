@@ -517,6 +517,37 @@ std::vector<std::pair<std::string, std::string>> rows_of_thing(const std::string
     return out;
 }
 
+bool same_value(const QVariant& a, const QVariant& b) { return same(a, b); }
+
+const MergeOption* own_option(const MergeItem& item) { return !item.options.empty() && item.options.back().from == std::vector<int>{kOwn} ? &item.options.back() : nullptr; }
+
+void set_result(MergeItem& item, const std::string& column, const QVariant& value) {
+    MergeOption own;
+    own.from = {kOwn};
+    const bool added = item.kind == MergeItem::Kind::Add;
+    if (item.kind == MergeItem::Kind::Remove || (added && item.choice < 0)) return;
+    if (added) {
+        own.row = item.options.at(static_cast<size_t>(item.choice)).row;
+        const auto cell = std::find_if(own.row.begin(), own.row.end(), [&](const auto& c) { return c.first == column; });
+        if (cell == own.row.end()) own.row.emplace_back(column, value);
+        else cell->second = value;
+    } else {
+        own.value = value;
+    }
+    if (own_option(item)) item.options.pop_back();
+    if (!added && same(value, item.mine)) {
+        item.choice = -1;
+        return;
+    }
+    auto equal = [&](const MergeOption& o) {
+        if (!added) return same(o.value, value);
+        return o.row.size() == own.row.size() && std::equal(o.row.begin(), o.row.end(), own.row.begin(), [](const auto& a, const auto& b) { return a.first == b.first && same(a.second, b.second); });
+    };
+    const auto it = std::find_if(item.options.begin(), item.options.end(), equal);
+    item.choice = static_cast<int>(it - item.options.begin());
+    if (it == item.options.end()) item.options.push_back(std::move(own));
+}
+
 int apply_merge(Batch& batch, const MergePlan& plan) {
     DbManager& db = batch.db;
     int changed = 0;

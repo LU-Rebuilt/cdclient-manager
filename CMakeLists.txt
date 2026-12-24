@@ -109,6 +109,7 @@ add_executable(resource_manager
     src/core/client_mods.cpp                    src/core/client_mods.h
     src/core/server_migration.cpp               src/core/server_migration.h
     src/panels/merge_panel.cpp                  src/panels/merge_panel.h
+    src/panels/resolve_dialog.cpp               src/panels/resolve_dialog.h
     src/panels/mods_panel.cpp                   src/panels/mods_panel.h
     src/panels/zone_view.cpp                    src/panels/zone_view.h
     # Panels: top-level tab widgets
@@ -221,6 +222,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/client_mods.cpp
         src/core/server_migration.cpp
         src/panels/merge_panel.cpp                  src/panels/merge_panel.h
+    src/panels/resolve_dialog.cpp               src/panels/resolve_dialog.h
         src/panels/mods_panel.cpp                   src/panels/mods_panel.h
         src/panels/zone_view.cpp                    src/panels/zone_view.h
         src/panels/sources_view.cpp                 src/panels/sources_view.h

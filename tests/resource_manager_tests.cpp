@@ -26,6 +26,7 @@
 #include "panels/record_panel.h"
 #include "panels/merge_panel.h"
 #include "panels/mods_panel.h"
+#include "panels/resolve_dialog.h"
 #include "panels/review_panel.h"
 #include "nif_gl_widget.h"
 #include "panels/table_view_panel.h"
@@ -332,7 +333,59 @@ static void test_merge() {
     CHECK(panel.set_base(QString::fromStdString(base)) && panel.add_source(QString::fromStdString(a)) && panel.add_source(QString::fromStdString(b)) && panel.compare());
     panel.give_new_numbers();
     CHECK(panel.plan().clashes.empty());
+    {   // By hand: object 3 is the only conflict
+        MergePlan by_hand = panel.plan();
+        ResolveDialog dialog(db, names, by_hand, {"a", "b"}, true);
+        QTableWidget* t = dialog.table();
+        const int result = t->columnCount() - 1;
+        CHECK(result == 4 && dialog.left() == 1 && t->rowCount() == 1 && t->item(0, 2)->text() == "three a" && t->item(0, 3)->text() == "three b" && t->item(0, result)->text() == "three");
+        dialog.take(0, 3);
+        CHECK(t->item(0, result)->text() == "three b" && dialog.left() == 0);
+        CHECK(dialog.type(0, "three both") && t->item(0, result)->text() == "three both" && dialog.type(0, "three of us"));
+        MergeItem* three = nullptr;
+        for (MergeItem& i : by_hand.items)
+            if (i.table == "Objects" && i.key.front().second.toLongLong() == 3) three = &i;
+        CHECK(three && three->options.size() == 3 && own_option(*three) && three->choice == 2 && !dialog.type(0, QString::fromUtf8("\xE6\x97\xA5")) == db.is_1252());
+        dialog.type(0, "three of us");
+        CHECK(editor.run("Merge", [&](Batch& batch) { apply_merge(batch, by_hand); }) && text("SELECT name FROM Objects WHERE id=3;") == "three of us");
+        undo.undo();
+        CHECK(dialog.type(0, {}, true) && three->options[static_cast<size_t>(three->choice)].value.isNull());
+        dialog.take(0, 1);
+        CHECK(three->choice == -1 && !own_option(*three) && three->decided);
+    }
+    {   // A new row that both have, and a number column: a mix of the two
+        MergePlan by_hand = plan_merge(db, base, sources);
+        qsizetype five_at = -1;
+        for (size_t i = 0; i < by_hand.items.size(); ++i)
+            if (by_hand.items[i].table == "RenderComponent") five_at = static_cast<qsizetype>(i);
+        ResolveDialog dialog(db, names, by_hand, {"a", "b"}, true, five_at);
+        MergeItem& row = by_hand.items[static_cast<size_t>(five_at)];
+        CHECK(dialog.table()->rowCount() == 3 && row.choice == -1 && !dialog.type(2, "c.nif"));  // not taken yet
+        dialog.take(2, 3);
+        CHECK(row.choice == 1 && dialog.type(2, "c.nif") && row.choice == 2 && row.options[2].row.back().second == "c.nif" && row.options[2].row.front().second == 11);
+        CHECK(!dialog.type(1, "12"));  // its number
+        dialog.take(2, 2);
+        CHECK(row.choice == 0 && row.options.size() == 2);
+        dialog.take_all(1);
+        CHECK(row.choice == -1);
+        MergeItem number;
+        number.table = "Objects";
+        number.column = "id";
+        number.key = {{"id", 1}};
+        number.mine = 1;
+        number.conflict = true;
+        number.options = {{2, {}, {0}}, {3, {}, {1}}};
+        MergePlan one_number;
+        one_number.items = {number};
+        ResolveDialog numbers_only(db, names, one_number, {"a", "b"}, false);
+        CHECK(!numbers_only.type(0, "x") && one_number.items[0].choice == -1 && numbers_only.type(0, "7") && one_number.items[0].options[2].value == 7);
+    }
+    // Decisions outlive another comparison. The merge above closed the one that was open.
+    CHECK(panel.plan().items.empty() && panel.compare() && panel.plan().clashes.empty());
     for (int i = 0; i < panel.tree()->topLevelItemCount(); ++i) panel.choose(panel.tree()->topLevelItem(i), 1);
+    CHECK(panel.compare());
+    for (const MergeItem& i : panel.plan().items)
+        if (i.table == "Objects" && i.key.front().second.toLongLong() == 3) CHECK(i.decided && i.choice == 1);
     CHECK(panel.merge() && text("SELECT name FROM Objects WHERE id=3;") == "three b" && text("SELECT name FROM Objects WHERE id=6;") == "five b");
     undo.undo();
     CHECK(compare(db, file("before.sqlite")).empty());
