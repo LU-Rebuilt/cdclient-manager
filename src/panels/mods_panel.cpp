@@ -182,7 +182,8 @@ bool ModsPanel::remove(const QString& chosen, bool ask) {
     if (ask) {
         QStringList what;
         if (in_database) what << "Its rows and texts go out of the database, and what they changed gets its value from before. That can be undone.";
-        if (!id.isEmpty()) what << "Its files go out of the client, and what they replaced comes back. Undo does not bring them again.";
+        if (id == ClientMods::kOwn) what << "Everything you changed in files with this program gets its version from before, such as what you put into zones. Save it as a package first if you want to keep it.";
+        else if (!id.isEmpty()) what << "Its files go out of the client, and what they replaced comes back. Undo does not bring them again.";
         if (QMessageBox::question(this, "Take out", QString("Take %1 out?\n").arg(name) + what.join("\n")) != QMessageBox::Yes) return false;
     }
     TakenOut rows;

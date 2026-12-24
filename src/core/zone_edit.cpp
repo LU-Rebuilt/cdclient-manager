@@ -8,6 +8,7 @@
 #include "netdevil/zone/lvl/lvl_writer.h"
 #include "netdevil/zone/terrain/terrain_reader.h"
 
+#include <QFile>
 #include <QFileInfo>
 #include <QRandomGenerator>
 #include <algorithm>
@@ -42,6 +43,12 @@ static const lu::assets::LdfEntry* setting(const LvlObject& o, const char* key) 
     const lu::assets::LdfEntry* found = nullptr;  // the game keeps the last one of a name
     for (const auto& e : o.config) if (e.key == key) found = &e;
     return found;
+}
+
+QByteArray file_bytes(const QString& path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) throw DbError("Could not read " + path.toStdString() + ": " + f.errorString().toStdString());
+    return f.readAll();
 }
 
 static ScenePlace place_of(const LvlObject& o) {
@@ -88,6 +95,12 @@ std::vector<Scene> read_scenes(const QString& luz) {
             }
         out.push_back(std::move(scene));
     }
+    return out;
+}
+
+std::vector<ScenePlace> read_scene(const QByteArray& scene) {
+    std::vector<ScenePlace> out;
+    for (const auto& o : parsed(scene).objects) out.push_back(place_of(o));
     return out;
 }
 
@@ -150,6 +163,11 @@ QByteArray drop_place(const QByteArray& scene, quint64 id) {
     LvlFile file = parsed(scene);
     if (!std::erase_if(file.objects, [&](const LvlObject& o) { return o.object_id == id; })) throw DbError("The object is no longer in the scene.");
     return written(file);
+}
+
+QByteArray without_spawners(const QByteArray& scene) {
+    LvlFile file = parsed(scene);
+    return std::erase_if(file.objects, [](const LvlObject& o) { return o.lot == kSpawner; }) ? written(file) : scene;
 }
 
 static bool same(const LvlObject& a, const LvlObject& b) {

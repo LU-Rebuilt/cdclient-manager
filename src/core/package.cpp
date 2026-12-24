@@ -91,6 +91,29 @@ void set_cells(DbManager& db, const ModPackage::RowChange& c, bool after) {
     db.run("UPDATE " + DbManager::quoted(c.table) + " SET " + list + at + ";", values);
 }
 
+// Which tables are not the same row by row. SQLite finds out much faster than reading them all does.
+Touched different_tables(DbManager& before, DbManager& after, const std::string& after_path) {
+    Touched out;
+    std::string path;  // as text in the statement: a bound one would be turned into the database's letters
+    for (char c : after_path) path += c == '\'' ? "''" : std::string(1, c);
+    before.exec("ATTACH DATABASE '" + path + "' AS after_db;");
+    for (const std::string& table : before.table_names()) {
+        const auto columns = before.column_names(table);
+        const std::string name = DbManager::quoted(table);
+        bool same = after.has_table(table) && columns == after.column_names(table);
+        if (same) {
+            std::string differs = "b.rowid IS NULL";
+            for (const auto& c : columns) differs += " OR a." + DbManager::quoted(c) + " IS NOT b." + DbManager::quoted(c);
+            same = before.first("SELECT (SELECT COUNT(*) FROM main." + name + ") = (SELECT COUNT(*) FROM after_db." + name + ") AND NOT EXISTS (SELECT 1 FROM main." + name +
+                                " a LEFT JOIN after_db." + name + " b ON b.rowid=a.rowid WHERE " + differs + ");").toInt() == 1;
+        }
+        if (!same) out[table].all = true;
+    }
+    for (const std::string& table : after.table_names()) if (!before.has_table(table)) out[table].all = true;
+    before.exec("DETACH DATABASE after_db;");
+    return out;
+}
+
 } // namespace
 
 ModPackage make_package(const std::string& before_path, const std::string& after_path, const QString& text_before, const QString& text_after) {
@@ -100,8 +123,9 @@ ModPackage make_package(const std::string& before_path, const std::string& after
     LocaleFile text;
     const bool with_text = !text_before.isEmpty() && !text_after.isEmpty();
     if (with_text) text.load(text_before);
+    const Touched touched = different_tables(before, after, after_path);
     // Seen from the older one, every difference is a change of the newer one
-    const MergePlan plan = plan_merge(before, before_path, {{"after", after_path, with_text ? text_after : QString()}}, {}, with_text ? &text : nullptr, text_before);
+    const MergePlan plan = plan_merge(before, before_path, {{"after", after_path, with_text ? text_after : QString()}}, {}, with_text ? &text : nullptr, text_before, &touched);
 
     ModPackage out;
     for (const MergeItem& i : plan.items) {

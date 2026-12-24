@@ -15,6 +15,22 @@ namespace resource_manager {
 // The object that makes others; its config says which
 static constexpr uint32_t kSpawner = 176;
 
+static qint64 age(const QString& path) { return QFileInfo(path).lastModified().toMSecsSinceEpoch(); }
+
+bool ZoneFile::still_so() const {
+    return std::all_of(read.begin(), read.end(), [](const auto& f) { return QFileInfo::exists(f.first) && age(f.first) == f.second; });
+}
+
+std::vector<std::pair<qlonglong, QString>> zones_with_files(DbManager& db, const QString& res) {
+    std::vector<std::pair<qlonglong, QString>> out;
+    if (!db.is_open() || res.isEmpty() || !db.has_table("ZoneTable")) return out;
+    db.query("SELECT zoneID, zoneName FROM ZoneTable WHERE zoneName LIKE '%.luz' ORDER BY zoneID;", [&](sqlite3_stmt* s) {
+        const QString path = nif_viewer::foundFile(res, "maps/" + db.text(s, 1).trimmed());
+        if (QFileInfo(path).isFile()) out.emplace_back(sqlite3_column_int64(s, 0), path);
+    });
+    return out;
+}
+
 std::optional<ZoneFile> read_zone(const QString& res, const QString& zone_name, QString* why) {
     auto no = [&](const QString& text) {
         if (why) *why = text;
@@ -32,6 +48,7 @@ std::optional<ZoneFile> read_zone(const QString& res, const QString& zone_name, 
         return no(QString("%1 cannot be read: %2").arg(zone_name, QString::fromUtf8(e.what())));
     }
     const QString folder = QFileInfo(zone.path).absolutePath();
+    zone.read.emplace_back(zone.path, age(zone.path));
     zone.scenes = static_cast<int>(luz.scenes.size());
     for (const auto& scene : luz.scenes) {
         const QString file = QString::fromStdString(scene.filename);
@@ -41,9 +58,10 @@ std::optional<ZoneFile> read_zone(const QString& res, const QString& zone_name, 
             zone.problems << QString("%1 is not there").arg(file);
             continue;
         }
+        zone.read.emplace_back(path, age(path));
         try {
             for (const auto& o : lu::assets::lvl_parse(nif_viewer::bytesOf(path)).objects) {
-                Placement p{static_cast<qlonglong>(o.lot), Placement::Way::Placed, name, {}, 0, o.position.x, o.position.z};
+                Placement p{static_cast<qlonglong>(o.lot), Placement::Way::Placed, name, {}, 0, o.position.x, o.position.z, o.position.y, o.object_id, path};
                 if (o.lot == kSpawner)
                     for (const auto& entry : o.config)
                         if (entry.key == "spawntemplate") {
@@ -63,7 +81,7 @@ std::optional<ZoneFile> read_zone(const QString& res, const QString& zone_name, 
         if (path.path_type != lu::assets::LuzPathType::Spawner) continue;
         for (const auto& point : path.waypoints)
             zone.placements.push_back({static_cast<qlonglong>(path.spawner.spawned_lot), Placement::Way::Network, {}, QString::fromStdString(path.name),
-                                       static_cast<int>(path.spawner.num_to_maintain), point.position.x, point.position.z});
+                                       static_cast<int>(path.spawner.num_to_maintain), point.position.x, point.position.z, point.position.y, 0, {}});
     }
     return zone;
 }
@@ -80,7 +98,7 @@ const std::vector<ZoneAtlas::Entry>& ZoneAtlas::zones(DbManager& db, const QStri
         if (added && !res.isEmpty()) at->second = nif_viewer::foundFile(res, "maps/" + name);
         key += QString("|%1=%2").arg(zone).arg(at->second.isEmpty() ? QString() : at->second + QFileInfo(at->second).lastModified().toString(Qt::ISODateWithMs));
     }
-    if (key == key_) return zones_;
+    if (key == key_ && std::all_of(zones_.begin(), zones_.end(), [](const Entry& e) { return e.file->still_so(); })) return zones_;
     zones_.clear();
     std::map<QString, std::shared_ptr<const ZoneFile>> files;
     for (const auto& [zone, name] : named) {

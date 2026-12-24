@@ -22,6 +22,8 @@ public:
     void set_backup(const std::string& path);  // what changes are compared with
     void compare_with(const std::string& path);
     void check_references();
+    // All checks for what goes to others. Returns how much is wrong.
+    int check_all();
     // Show what an SQL file would change; apply() then makes the changes, as one step to undo.
     bool preview(const QString& sql_path);
     bool apply();
@@ -36,6 +38,7 @@ public:
 signals:
     void status_message(const QString& msg);
     void go_to_row(const std::string& table, int64_t rowid);
+    void open_record(const std::string& table, qlonglong key);
 
 private:
     void save_sql();

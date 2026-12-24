@@ -92,6 +92,7 @@ add_executable(resource_manager
     src/core/locale_file.cpp                    src/core/locale_file.h
     src/core/lists.cpp                          src/core/lists.h
     src/core/checks.cpp                         src/core/checks.h
+    src/core/publish_check.cpp                  src/core/publish_check.h
     src/core/npc.cpp                            src/core/npc.h
     src/core/goods.cpp                          src/core/goods.h
     src/core/minifig.cpp                        src/core/minifig.h
@@ -102,7 +103,9 @@ add_executable(resource_manager
     src/core/mission_graph.cpp                  src/core/mission_graph.h
     src/core/zone_files.cpp                     src/core/zone_files.h
     src/core/zone_edit.cpp                      src/core/zone_edit.h
+    src/core/own_zone.cpp                       src/core/own_zone.h
     src/panels/animations_view.cpp              src/panels/animations_view.h
+    src/panels/place_dialog.cpp                 src/panels/place_dialog.h
     src/core/merge.cpp                          src/core/merge.h
     src/core/numbers.cpp                        src/core/numbers.h
     src/core/number_files.cpp                   src/core/number_files.h
@@ -132,6 +135,7 @@ add_executable(resource_manager
     src/panels/chain_view.cpp                   src/panels/chain_view.h
     src/panels/npc_dialog.cpp                   src/panels/npc_dialog.h
     src/core/client_files.cpp                   src/core/client_files.h
+    src/core/client_unpack.cpp                  src/core/client_unpack.h
     src/panels/preview_view.cpp                 src/panels/preview_view.h
     # The NIF viewer's drawing
     ${NIF_VIEWER}/nif_gl_widget.cpp         ${NIF_VIEWER}/nif_gl_widget.h
@@ -203,7 +207,9 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/locale_file.cpp
         src/core/lists.cpp
         src/core/checks.cpp
+        src/core/publish_check.cpp
         src/core/client_files.cpp
+        src/core/client_unpack.cpp
         src/panels/preview_view.cpp                 src/panels/preview_view.h
         ${NIF_VIEWER}/nif_gl_widget.cpp         ${NIF_VIEWER}/nif_gl_widget.h
         ${NIF_VIEWER}/model_animations.cpp      ${NIF_VIEWER}/model_animations.h
@@ -220,7 +226,9 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/mission_graph.cpp
         src/core/zone_files.cpp
         src/core/zone_edit.cpp
+        src/core/own_zone.cpp
         src/panels/animations_view.cpp              src/panels/animations_view.h
+        src/panels/place_dialog.cpp                 src/panels/place_dialog.h
         src/core/merge.cpp
         src/core/numbers.cpp
         src/core/number_files.cpp

@@ -11,7 +11,7 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
    - **macOS** (Intel and Apple silicon): the app is not signed by a known developer, so open it the first time with a right-click and *Open*, or allow it in *System Settings > Privacy & Security*
    - **Linux**: needs Qt 6.7 or newer (Widgets, OpenGL) and glibc 2.38 from your system; else build it as below
 2. *File > Open*: `cdclient.fdb` from a client's `res` folder, or a `.sqlite` made from one. Work on a copy of the client
-3. For models, icons and zones, the client's files must be unpacked; choose its `res` folder in the *Preview* tab of any object
+3. For models, icons and zones, the client's files must be unpacked (*File > Unpack a client*); choose its `res` folder in the *Preview* tab of any object
 4. *File > Export as cdclient.fdb* writes the file for the game
 
 ## Features
@@ -20,7 +20,7 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
   - **New NPC** — A whole minifig NPC in one step: looks and clothes (also taken over from another one), missions, shop, health, skills and scripts. A preview shows it while you choose
   - **Preview** — An object's model in 3D with its animations, and its icon, from the client's files. Minifigs with their own face, prints, hair and what they wear
   - **Animations** — What an object does when: the rows of its animation groups, each played on its model with a click, and edited in place
-  - **Where it stands** — For any object: the zones it is in, how often, and where, on a map
+  - **Where it stands** — For any object: the zones it is in, how often, and where, on a map. *Put it into a zone* places it: click on the map, with the ground drawn by height; it finds the height of the ground, the scene, and what stands near. *Move* and *Take out* work for everything in a zone, the game's own things too. The changed scene goes into your package, and scenes that several mods change are joined, object by object
   - **Where from** — For any item: who drops or sells it, which mission, activity or level gives it, and how likely
   - **Chain** — For any mission: a map of the missions it needs and those that need it, with what can never be started
   - **Enemies and other things to smash** have a form: health, faction, how they fight and walk, skills with how often each is used, and drops with their chances
@@ -28,6 +28,7 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
   - **Car parts and vehicles**: what each point on a part does to the car
   - **Zones** have a form: names, players, script, physics, what the summary lists and the loading pictures.
     "What is there" reads the zone's own files (`.luz` and `.lvl`) and lists the objects in it by kind, with a map.
+    *Make your own zone from it* copies all its files into a folder of its own and its rows under a new number, on request without people, enemies and things to smash.
     It needs the client's `res` folder, unpacked
   - **Properties** have a form: zone, rent, what they need, the building area as a map, and the ways in
   - **Activities** have a form: players, cost, and what each score gives, with chances and coins
@@ -43,6 +44,8 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
 - **Changes & Checks** — What you changed since the backup, or how two databases differ, also as SQL; SQL files can be imported, with a preview first; and references that lead nowhere
 - **Merge** — Several databases (`.sqlite` or `.fdb`) beside the open one, cell by cell, and which of their changes it takes over. With the database they were all made from, it knows what each one changed and removed, shows where they conflict, and can give new numbers to different things that got the same one. The game text (`locale.xml`) goes with it. One undo step
 - **Packages** — *Changes & Checks* saves your changes and the edited game text as one `.cdpackage` file, which *Merge* puts into any other CDClient. It holds the values from before too, so conflicts show even in a database with other mods in it. Models, textures, scripts and other files of the client can go with it. [package.h](src/core/package.h) describes the file: JSON, or a zip when files are in it
+- **Check before publishing** — One button for everything your changes brought, and only that: references that lead nowhere, two things with one number, missing files, icons, names and translations, shops without goods, items nobody can get, missions nobody can start, broken files, textures that are not there, zones with objects that are gone
+- **Unpack a client** — The game does not read files of mods as long as it is packed. *File > Unpack a client* makes an unpacked copy of it, ready for mods; the packed one stays as it is
 - **Mods** — The mods in the open database and in the files of an unpacked client. *Take out* removes one completely: its rows and texts go, what it changed gets the value from before, and the files it replaced come back. What you or another mod changed since stays, and is named. *Merge* puts a newer version of a mod in place of the older one, with the same numbers. The database remembers this in a table `_mods`, which exported `.fdb` files do not have. Of several mods with one file the last counts. Only files below `res` are installed, and no programs
 - **Server migration** — *Changes & Checks* also saves your changes for [DarkflameServer](https://github.com/DarkflameUniverse/DarkflameServer): an SQL file for its `migrations/cdserver` folder, written the way the server reads these files. It holds the database, not the game text; players still need the changed `cdclient.fdb`
 - **Relations** and **ER Diagram** — The relations of the original database, from its own diagram, which can be added as foreign keys

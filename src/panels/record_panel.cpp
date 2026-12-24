@@ -110,11 +110,13 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     views_->addTab(chain_, "Chain");
     preview_ = new PreviewView(db_);
     views_->addTab(preview_, "Preview");
-    zone_ = new ZoneView(db_, names_);
+    zone_ = new ZoneView(editor_, names_);
     views_->addTab(zone_, "What is there");
     animations_ = new AnimationsView(editor_, names_);
     views_->addTab(animations_, "Animations");
-    stands_ = new ObjectZonesView(db_, names_);
+    stands_ = new ObjectZonesView(editor_, names_);
+    connect(stands_, &ObjectZonesView::status_message, this, &RecordPanel::status_message);
+    connect(zone_, &ZoneView::status_message, this, &RecordPanel::status_message);
     views_->addTab(stands_, "Where it stands");
     uses_ = new UsesView(db_, names_);
     views_->addTab(uses_, "Used by");

@@ -1,8 +1,11 @@
 #include "main_window.h"
+#include "core/client_unpack.h"
+#include "core/client_files.h"
 #include "core/sysdiagrams_decoder.h"
 #include "core/schema_patcher.h"
 #include "core/fdb_files.h"
 
+#include <QProgressDialog>
 #include <QMenuBar>
 #include <QStatusBar>
 #include <QDir>
@@ -67,6 +70,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(lists_panel_, &ListsPanel::open_record, this, open);
     connect(levels_panel_, &LevelsPanel::open_record, this, open);
     connect(loot_panel_, &LootManagerPanel::open_record, this, open);
+    connect(review_panel_, &ReviewPanel::open_record, this, open);
     connect(record_panel_, &RecordPanel::try_loot, this, [this](qlonglong object) {
         tabs_->setCurrentWidget(loot_panel_);
         loot_panel_->try_object(object);
@@ -108,6 +112,7 @@ void MainWindow::setup_menus() {
     file_menu->addAction("&Open…", QKeySequence::Open, this, &MainWindow::on_open_file);
     file_menu->addAction("&Export as cdclient.fdb…", QKeySequence("Ctrl+E"), this, &MainWindow::export_fdb);
     file_menu->addAction("Save a &copy for other tools (SQLite)…", this, &MainWindow::export_sqlite);
+    file_menu->addAction("&Unpack a client…", this, &MainWindow::unpack);
     file_menu->addAction("Load game &text (locale.xml)…", this, &MainWindow::load_locale);
     file_menu->addSeparator();
     file_menu->addAction("&Quit", QKeySequence::Quit, qApp, &QApplication::quit);
@@ -288,6 +293,45 @@ void MainWindow::auto_register_fk_patches() {
         patch_panel_->refresh();
         statusBar()->showMessage(
             QString("%1 relations from the database diagram can be added").arg(registered), 6000);
+    }
+}
+
+void MainWindow::unpack() {
+    const QString from = QFileDialog::getExistingDirectory(this, "The packed client: the folder with client and versions in it");
+    if (from.isEmpty()) return;
+    try {
+        const PackedClient packed = find_packed_client(from);
+        if (QMessageBox::information(this, "Unpack a client",
+                                     QString("%1 files, %2 GB. The game reads files of mods only when it is unpacked, so this makes an unpacked copy in a folder you choose next. The packed client stays as it is.\n\n"
+                                             "In the copy boot.cfg is changed (USE_CATALOG and MANIFESTFILE), so that the game reads the folders and does not fetch the original files again. Start the copy with legouniverse.exe; "
+                                             "the launcher could put the packs back.").arg(packed.files).arg((packed.size >> 20) / 1024.0, 0, 'f', 1),
+                                     QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok) return;
+        const QString in = QFileDialog::getExistingDirectory(this, "Where the copy goes", QFileInfo(packed.root).absolutePath());
+        if (in.isEmpty()) return;
+        QString to = QDir(in).filePath(QFileInfo(packed.root).fileName() + "-unpacked");
+        for (int i = 2; QFileInfo::exists(to); ++i) to = QDir(in).filePath(QString("%1-unpacked-%2").arg(QFileInfo(packed.root).fileName()).arg(i));
+        QProgressDialog bar("Unpacking…", "Stop", 0, packed.files, this);
+        bar.setWindowModality(Qt::WindowModal);
+        bar.setMinimumDuration(0);
+        const Unpacking made = unpack_client(packed, to, [&](int done, int of, const QString& now) {
+            bar.setMaximum(of);
+            bar.setValue(done);
+            bar.setLabelText(QFontMetrics(bar.font()).elidedText(now, Qt::ElideMiddle, 420));
+            return !bar.wasCanceled();
+        });
+        bar.close();
+        QStringList text{QString("%1 files came out of the packs, %2 were copied. The client is in %3.").arg(made.unpacked).arg(made.copied).arg(made.client)};
+        if (!made.missing.isEmpty()) text << QString("%1 files of its list were nowhere: %2").arg(made.missing.size()).arg(made.missing.mid(0, 5).join(", "));
+        if (!made.damaged.isEmpty()) text << QString("%1 are not as the list says: %2").arg(made.damaged.size()).arg(made.damaged.mid(0, 5).join(", "));
+        remember_res_folder(made.client + "/res");
+        const QString fdb = made.client + "/res/cdclient.fdb";
+        if (!QFileInfo::exists(fdb)) {
+            QMessageBox::information(this, "Unpack a client", text.join("\n"));
+        } else if (QMessageBox::question(this, "Unpack a client", text.join("\n") + "\n\nOpen its database now?") == QMessageBox::Yes) {
+            open_database(fdb.toStdString());
+        }
+    } catch (const DbError& e) {
+        show_error(QString::fromUtf8(e.what()));
     }
 }
 

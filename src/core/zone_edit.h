@@ -34,14 +34,19 @@ struct Scene {
     std::vector<ScenePlace> places;
 };
 
+QByteArray file_bytes(const QString& path);  // throws DbError
+
 // All scenes of a zone with what stands there. Throws DbError.
 std::vector<Scene> read_scenes(const QString& luz);
+
+std::vector<ScenePlace> read_scene(const QByteArray& scene);
 
 // The scene file with the place in it: a new one if it has no id yet (it gets one that is not in
 // `taken`), else the one of that id, moved. Settings of an existing one stay as they are.
 // Throws DbError.
 QByteArray put_place(const QByteArray& scene, ScenePlace& place, const std::set<quint64>& taken);
 QByteArray drop_place(const QByteArray& scene, quint64 id);
+QByteArray without_spawners(const QByteArray& scene);
 
 // What changed from `base` to `changed`, done to `onto`: objects by their number, everything else
 // in the file as a whole. Files that cannot be read as scenes: `changed`.

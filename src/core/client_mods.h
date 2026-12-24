@@ -54,6 +54,8 @@ public:
     QStringList remove(QString id);  // a copy: it may come from mods(), which changes
     // The own version of a file, as it is kept. None: the file was not changed here.
     std::optional<QByteArray> own(const QString& path) const;
+    QStringList own_files() const;
+    std::optional<QByteArray> before(const QString& path) const;  // the client's own, if a mod or this program changed it
     void set_own(const QString& path, const std::optional<QByteArray>& bytes);
     // What to keep so that the client's file becomes `wanted`: for scenes only the changes made
     // here, without those of the installed mods.

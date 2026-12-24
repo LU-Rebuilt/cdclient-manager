@@ -202,6 +202,16 @@ std::optional<QByteArray> ClientMods::own(const QString& path) const {
     return {};
 }
 
+std::optional<QByteArray> ClientMods::before(const QString& path) const {
+    if (!before_.value(path.toLower()).there) return {};
+    return content(original(path));
+}
+
+QStringList ClientMods::own_files() const {
+    for (const Mod& m : mods_) if (m.id == kOwn) return m.files.keys();
+    return {};
+}
+
 QByteArray ClientMods::own_version(const QString& path, const QByteArray& wanted) const {
     const Mod* below = owner(path, kOwn);
     if (!below || !is_scene(path)) return wanted;

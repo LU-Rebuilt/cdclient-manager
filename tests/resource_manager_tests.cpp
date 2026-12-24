@@ -10,6 +10,12 @@
 #include "zone_files.h"
 #include "checks.h"
 #include "client_files.h"
+#include "client_unpack.h"
+#include "own_zone.h"
+#include "publish_check.h"
+#include "netdevil/archive/pk/pack_catalog.h"
+#include "netdevil/archive/pk/pk_writer.h"
+#include "netdevil/archive/pki/pki_writer.h"
 #include "client_mods.h"
 #include "number_files.h"
 #include "uses.h"
@@ -21,6 +27,7 @@
 #include "item_sources.h"
 #include "lists.h"
 #include "mission_graph.h"
+#include "panels/place_dialog.h"
 #include "panels/bulk_dialog.h"
 #include "panels/levels_panel.h"
 #include "panels/lists_panel.h"
@@ -48,6 +55,7 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTreeWidget>
+#include <QCryptographicHash>
 #include <QTemporaryDir>
 #include <QDir>
 #include <QDirIterator>
@@ -2018,6 +2026,274 @@ static void test_property(const char* path) {
     CHECK(compare(db, original).empty());
 }
 
+// A small packed client, and a copy of it with everything in folders
+static void test_unpack() {
+    QTemporaryDir dir;
+    auto put = [&](const QString& name, const QByteArray& bytes) {
+        const QString path = dir.filePath(name);
+        QDir().mkpath(QFileInfo(path).path());
+        QFile f(path);
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    auto get = [&](const QString& name) { QFile f(dir.filePath(name)); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("(none)"); };
+    auto md5 = [](const QByteArray& b) { return QCryptographicHash::hash(b, QCryptographicHash::Md5).toHex(); };
+    QByteArray list = "[files]\n";
+    lu::assets::PkFile pack;
+    lu::assets::PkiFile index;
+    index.version = 3;
+    index.pack_paths = {"client\\res\\pack\\_loc\\one.pk"};
+    auto packed = [&](const QByteArray& path, const QByteArray& bytes, bool listed = true) {
+        if (listed) list += "client/res/" + path + "," + QByteArray::number(bytes.size()) + "," + md5(bytes) + ",1," + md5("") + "," + md5("") + "\n";
+        const uint32_t key = lu::assets::pack_catalog_key(path.toStdString());
+        lu::assets::PackIndexEntry e{};
+        e.crc = key;
+        e.uncompressed_size = e.compressed_size = static_cast<uint32_t>(bytes.size());
+        std::memcpy(e.uncompressed_hash, md5(bytes).constData(), 32);
+        std::memcpy(e.compressed_hash, md5(bytes).constData(), 32);
+        pack.records.push_back(e);
+        pack.stored.emplace_back(bytes.begin(), bytes.end());
+        index.entries.push_back({key, -1, -1, 0, 0});
+    };
+    packed("mesh/a.nif", "model");
+    packed("Textures/B.dds", "picture");
+    packed("mesh/hidden.nif", "no name", false);
+    list += "client/res/audio/c.fsb,5," + md5("sound") + ",1," + md5("") + "," + md5("") + "\n";
+    list += "client/res/mesh/lost.nif,5," + md5("x") + ",1," + md5("") + "," + md5("") + "\n";
+    pack.records.back().compressed_size = static_cast<uint32_t>(pack.stored.back().size());
+    const auto bytes = lu::assets::pk_write(lu::assets::pk_compact(pack));
+    put("lu/client/res/pack/_loc/One.pk", QByteArray(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size())));
+    const auto pki = lu::assets::pki_write(index);
+    put("lu/client/res/audio/c.fsb", "sound");
+    put("lu/client/res/textures/b.dds", "an old one beside the packs");
+    put("lu/client/boot.cfg", "SERVERNAME=0:Mine,\r\nMANIFESTFILE=0:trunk.txt,\r\nUSE_CATALOG=7:1\r\n");
+    auto refused = [](const auto& step) { try { step(); } catch (const DbError&) { return true; } return false; };
+    CHECK(refused([&] { find_packed_client(dir.filePath("lu")); }));
+    put("lu/versions/primary.pki", QByteArray(reinterpret_cast<const char*>(pki.data()), static_cast<qsizetype>(pki.size())));
+    CHECK(refused([&] { find_packed_client(dir.filePath("lu")); }));
+    put("lu/versions/trunk.txt", list);
+    const PackedClient client = find_packed_client(dir.filePath("lu/client/res"));
+    CHECK(client.files == 4 && find_packed_client(dir.filePath("lu")).client == client.client);
+    CHECK(refused([&] { unpack_client(client, dir.filePath("lu/copy")); }) && refused([&] { unpack_client(client, dir.filePath("lu")); }));
+    CHECK(refused([&] { unpack_client(client, dir.filePath("stopped"), [](int, int, const QString&) { return false; }); }) && !QFileInfo::exists(dir.filePath("stopped")));
+    const Unpacking made = unpack_client(client, dir.filePath("copy"));
+    CHECK(made.unpacked == 2 && made.copied == 5 && made.unnamed == 1 && made.damaged.isEmpty() && made.missing == QStringList{"client/res/mesh/lost.nif"});
+    CHECK(get("copy/client/res/mesh/a.nif") == "model" && get("copy/client/res/textures/b.dds") == "picture" && get("copy/client/res/audio/c.fsb") == "sound");
+    CHECK(!QFileInfo::exists(dir.filePath("copy/client/res/pack")) && get("copy/client/boot.cfg") == "SERVERNAME=0:Mine,\r\nMANIFESTFILE=0:,\r\nUSE_CATALOG=7:0\r\n");
+    CHECK(get("lu/client/boot.cfg").contains("USE_CATALOG=7:1") && get("lu/client/res/textures/b.dds").startsWith("an old"));
+    CHECK(with_boot_setting("A=1:2\n", "B", "7:0") == "B=7:0,\nA=1:2\n" && with_boot_setting("", "B", "7:0") == "B=7:0");
+}
+
+// Everything that is wrong with a change, and nothing the game's own data had before
+static void test_publish_check(const char* path) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("check.sqlite").toStdString(), before = DbManager::backup_path(copy);
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    db.copy_to(before);
+    Names names(db);
+    auto count = [](const std::vector<Finding>& all, Finding::Level level) { return std::count_if(all.begin(), all.end(), [&](const Finding& f) { return f.level == level; }); };
+    auto has = [](const std::vector<Finding>& all, const QString& what, const QString& text) { return std::any_of(all.begin(), all.end(), [&](const Finding& f) { return f.what == what && f.text.contains(text); }); };
+    QElapsedTimer clock;
+    clock.start();
+    auto found = check_before_publishing(db, names, before);
+    CHECK(found.size() == 1 && found[0].level == Finding::Level::Note);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    CHECK(editor.run("harmless", [&](Batch& b) { b.set("Objects", b.db.first("SELECT rowid FROM Objects WHERE id=1727;").toLongLong(), "name", "Another name"); }));
+    found = check_before_publishing(db, names, before);
+    CHECK(count(found, Finding::Level::Wrong) == 0 && count(found, Finding::Level::Look) == 0 && count(found, Finding::Level::Note) == 2);
+    CHECK(editor.run("faults", [&](Batch& b) {
+        b.insert("ComponentsRegistry", {{"id", 1727}, {"component_type", 2}, {"component_id", 99999999}});
+        b.insert("Objects", {{"id", 1727}, {"name", "Twice"}});
+        b.insert("Objects", {{"id", 99000001}, {"name", "Nobody"}, {"type", "NPC"}});
+        b.insert("ComponentsRegistry", {{"id", 99000001}, {"component_type", 16}, {"component_id", 98999999}});
+        b.insert("BehaviorParameter", {{"behaviorID", 3}, {"parameterID", "on_success"}, {"value", 98999998.0}});
+    }));
+    found = check_before_publishing(db, names, before);
+    CHECK(has(found, "Names something that is not there", "99999999") && has(found, "Names something that is not there", "Behavior 3, on_success") && has(found, "Two things with one number", "1727"));
+    CHECK(has(found, "A shop without goods", "99000001") && count(found, Finding::Level::Wrong) >= 4);
+    std::printf("  checked before publishing three times in %lld ms\n", clock.elapsed());
+    ReviewPanel panel(editor, names);
+    panel.set_backup(before);
+    CHECK(panel.check_all() == count(found, Finding::Level::Wrong) && panel.tree()->topLevelItemCount() >= 4);
+    undo.undo();
+    undo.undo();
+    CHECK(panel.check_all() == 0);
+}
+
+// Objects in zones, in a client of our own with one small zone from the real one
+static void test_places(const char* path, const char* real) {
+    QTemporaryDir dir;
+    auto get = [](const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("(none)"); };
+    const QString from = client_file(real, "maps/01_live_maps/lup_station/nd_starbase3001.luz");
+    CHECK(!from.isEmpty());
+    if (from.isEmpty()) return;
+    const QString zone_folder = dir.filePath("res/maps/01_live_maps/lup_station");
+    for (const char* f : {"res/mesh", "res/textures"}) QDir().mkpath(dir.filePath(f));
+    QDir().mkpath(zone_folder);
+    for (const QFileInfo& f : QFileInfo(from).dir().entryInfoList({"*.luz", "*.lvl", "*.raw"}, QDir::Files)) CHECK(QFile::copy(f.filePath(), zone_folder + "/" + f.fileName()));
+    const std::string copy = dir.filePath("res/places.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    DbManager db;
+    db.open(copy);
+    CHECK(QFileInfo(res_folder(copy)) == QFileInfo(dir.filePath("res")));  // or the real client would be changed
+    if (QFileInfo(res_folder(copy)) != QFileInfo(dir.filePath("res"))) return;
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    QStringList said;
+    QObject::connect(&editor, &Editor::failed, [&](const QString& m) { said << m; });
+    const auto zones = zones_with_files(db, dir.filePath("res"));
+    CHECK(!zones.empty());
+    if (zones.empty()) return;
+    const auto [zone, luz] = zones.front();
+    const auto scenes = read_scenes(luz);
+    CHECK(scenes.size() == 1 && scenes[0].places.size() == 95);
+    const QString lvl = scenes[0].path;
+    const QByteArray original = get(lvl);
+    const auto ground = Ground::of(luz);
+    CHECK(ground && !ground->picture().isNull() && ground->height(0, 0) && ground->scene(0, 0) == 0 && !ground->height(1e5, 0));
+
+    constexpr qlonglong npc = 6000;  // any object
+    ObjectZonesView view(editor, names);
+    view.show_object(npc);
+    const int before = view.tree()->topLevelItemCount();
+    quint64 id = 0;
+    {
+        PlaceDialog dialog(editor, names, npc);
+        CHECK(!dialog.choose_zone(-5) && dialog.choose_zone(zone) && !dialog.save());  // no spot yet
+        dialog.choose_spot({10, 20});
+        CHECK(std::abs(dialog.place().y - *ground->height(10, 20)) < 0.001);
+        ScenePlace p = dialog.place();
+        p.turn = 90;
+        p.y += 2;
+        p.spawner = true;
+        p.respawn = 7.5;
+        dialog.set_place(p);
+        CHECK(dialog.save() && !dialog.done().isEmpty() && said.isEmpty());
+        const auto now = read_scenes(luz)[0].places;
+        CHECK(now.size() == 96 && now.back().lot == npc && now.back().spawner && std::abs(now.back().respawn - 7.5) < 1e-6 && std::abs(now.back().turn - 90) < 0.01 && std::abs(now.back().x - 10) < 0.001);
+        id = now.back().id;
+    }
+    view.show_object(npc);
+    CHECK(view.tree()->topLevelItemCount() == before + 1);
+    // Moved: everything but the spot stays
+    {
+        PlaceDialog dialog(editor, names, npc);
+        CHECK(dialog.choose_zone(zone) && !dialog.move(1) && dialog.move(id));
+        dialog.choose_spot({30, 40});
+        CHECK(dialog.save());
+        const auto now = read_scenes(luz)[0].places;
+        CHECK(now.size() == 96 && now.back().id == id && std::abs(now.back().z - 40) < 0.001 && std::abs(now.back().turn - 90) < 0.01 && now.back().spawner);
+    }
+    // One of the game's own, not touched: the file stays as it is
+    {
+        const QByteArray was = get(lvl);
+        ScenePlace p = scenes[0].places[3];
+        CHECK(put_place(original, p, {}) == original);
+        PlaceDialog dialog(editor, names, p.lot);
+        CHECK(dialog.choose_zone(zone) && dialog.move(p.id) && dialog.save() && get(lvl) == was);
+    }
+    ClientMods client(dir.path());
+    CHECK(client.own_files().size() == 1 && client.altered().isEmpty() && client.mods().size() == 1);
+    const int steps = undo.count();
+    CHECK(steps == 2);
+
+    // As a package: the files of this program go with it
+    const QString place = client.place_of(lvl);
+    ModPackage mine;
+    mine.name = "Places";
+    write_package_file(dir.filePath("places.cdpackage"), mine, {{place, client.own_file(place)}});
+    undo.undo();
+    undo.undo();
+    CHECK(get(lvl) == original && ClientMods(dir.path()).mods().empty() && !QFileInfo::exists(dir.filePath("client_mods/original")));
+
+    // Two mods with an object each in the same scene, and one of our own
+    ScenePlace other;
+    other.lot = 6001;
+    other.x = -5;
+    QByteArray theirs = put_place(original, other, {});
+    theirs = drop_place(theirs, scenes[0].places[0].id);
+    {
+        QFile f(dir.filePath("theirs.lvl"));
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(theirs) == theirs.size());
+    }
+    ModPackage second;
+    second.name = "Theirs";
+    write_package_file(dir.filePath("theirs.cdpackage"), second, {{place, dir.filePath("theirs.lvl")}});
+    ScenePlace own;
+    own.lot = 6002;
+    CHECK(editor.run("own", [&](Batch& b) { b.put_file(place, put_place(get(lvl), own, {})); }));
+    ModsPanel mods(editor);
+    QObject::connect(&mods, &ModsPanel::failed, [&](const QString& m) { said << m; });
+    auto lots = [&] {
+        std::set<qlonglong> out;
+        for (const auto& p : read_scenes(luz)[0].places) if (p.lot == npc || p.lot == 6001 || p.lot == 6002) out.insert(p.lot);
+        return out;
+    };
+    CHECK(mods.install(dir.filePath("places.cdpackage"), false) && lots() == (std::set<qlonglong>{npc, 6002}));
+    CHECK(mods.install(dir.filePath("theirs.cdpackage"), false) && lots() == (std::set<qlonglong>{npc, 6001, 6002}) && read_scenes(luz)[0].places.size() == 97);
+    CHECK(ClientMods(dir.path()).altered().isEmpty() && ClientMods(dir.path()).mods().back().id == ClientMods::kOwn);
+    // What is changed now is kept without what the mods brought
+    own = read_scenes(luz)[0].places.back();
+    CHECK(own.lot == 6002);
+    own.x = 77;
+    CHECK(editor.run("own", [&](Batch& b) { b.put_file(place, put_place(get(lvl), own, {})); }));
+    {
+        const QByteArray kept = *ClientMods(dir.path()).own(place);
+        CHECK(drop_place(kept, own.id) == original && lots().size() == 3);
+    }
+    CHECK(mods.remove("Places", false) && lots() == (std::set<qlonglong>{6001, 6002}));
+    undo.undo();
+    undo.undo();
+    CHECK(lots() == (std::set<qlonglong>{6001}) && get(lvl) == theirs);
+    CHECK(mods.remove("Theirs", false) && get(lvl) == original && said.isEmpty());
+
+    // A step that fails takes its file back
+    CHECK(!editor.run("bad", [&](Batch& b) {
+        b.put_file(place, theirs);
+        b.put_file("res/scripts/new.lua", "x");
+        throw DbError("no");
+    }));
+    CHECK(get(lvl) == original && !QFileInfo::exists(dir.filePath("res/scripts")) && ClientMods(dir.path()).mods().empty());
+    CHECK(!editor.run("bad", [&](Batch& b) { b.put_file("res/../x.lua", "x"); }) && said.size() == 2);
+
+    // A zone of our own out of this one
+    CHECK(folder_name("Pirate Cove! \xC3\xA9t\xC3\xA9 - 2") == "pirate_cove_ete_2" && free_zone_number(db) >= 59000);
+    {
+        const int rows = db.first("SELECT COUNT(*) FROM ZoneTable;").toInt(), tips = db.first("SELECT COUNT(*) FROM ZoneLoadingTips;").toInt();
+        const int index_before = undo.index();
+        OwnZone mine{zone, 60000, "My Station", "my_station", false};
+        const qsizetype failed = said.size();
+        CHECK(!editor.run("zone", [&](Batch& b) { OwnZone bad = mine; bad.number = 70000; make_zone(b, dir.filePath("res"), bad); }) && said.size() == failed + 1);
+        CHECK(editor.run("zone", [&](Batch& b) { make_zone(b, dir.filePath("res"), mine); }));
+        const auto made = read_zone(dir.filePath("res"), db.first("SELECT zoneName FROM ZoneTable WHERE zoneID=60000;").toString());
+        CHECK(made && made->problems.isEmpty() && made->placements.size() == read_zone(dir.filePath("res"), db.first("SELECT zoneName FROM ZoneTable WHERE zoneID=?;", {zone}).toString())->placements.size());
+        CHECK(made && made->path.contains("maps/mods/my_station/") && names.name("ZoneTable", 60000) == "My Station" && Ground::of(made->path));
+        CHECK(!editor.run("again", [&](Batch& b) { make_zone(b, dir.filePath("res"), mine); }));
+        mine.number = 60001;
+        mine.folder = "empty";
+        mine.without_life = true;
+        CHECK(editor.run("zone", [&](Batch& b) { make_zone(b, dir.filePath("res"), mine); }));
+        const auto empty = read_zone(dir.filePath("res"), db.first("SELECT zoneName FROM ZoneTable WHERE zoneID=60001;").toString());
+        CHECK(empty && !empty->placements.empty() && empty->placements.size() < made->placements.size() && std::all_of(empty->placements.begin(), empty->placements.end(), [](const Placement& p) { return p.way == Placement::Way::Placed; }));
+        undo.undo();
+        undo.undo();
+        CHECK(undo.index() == index_before && !QFileInfo::exists(dir.filePath("res/maps/mods")) && db.first("SELECT COUNT(*) FROM ZoneTable;").toInt() == rows && db.first("SELECT COUNT(*) FROM ZoneLoadingTips;").toInt() == tips);
+    }
+
+    // Taking out with the button
+    view.show_object(scenes[0].places[0].lot);
+    for (int i = 0; i < view.tree()->topLevelItemCount(); ++i)
+        if (auto* top = view.tree()->topLevelItem(i); top->childCount()) view.tree()->setCurrentItem(top->child(0));
+    CHECK(view.take_out(false) && read_scenes(luz)[0].places.size() == 94);
+    undo.undo();
+    CHECK(get(lvl) == original);
+}
+
 static void test_zone(const char* path, const char* res) {
     QTemporaryDir dir;
     const std::string copy = dir.filePath("zone.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
@@ -2439,6 +2715,7 @@ int main(int argc, char** argv) {
     test_migration();
     test_zip_and_mods();
     test_package_files();
+    test_unpack();
     test_locale();
     test_encodings();
     test_relations();
@@ -2459,6 +2736,8 @@ int main(int argc, char** argv) {
         test_activity(argv[1]);
         test_property(argv[1]);
         test_zone(argv[1], argc > 2 ? argv[2] : nullptr);
+        if (argc > 2) test_places(argv[1], argv[2]);
+        test_publish_check(argv[1]);
         test_animations(argv[1], argc > 2 ? argv[2] : nullptr);
         test_levels(argv[1]);
         test_loot_run(argv[1]);

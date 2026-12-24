@@ -1,5 +1,6 @@
 #include "review_panel.h"
 #include "core/client_files.h"
+#include "core/publish_check.h"
 #include "core/client_mods.h"
 #include "core/server_migration.h"
 
@@ -21,6 +22,7 @@
 #include <QPlainTextEdit>
 #include <QSaveFile>
 #include <QSettings>
+#include <QStyle>
 #include <QVBoxLayout>
 #include <QRegularExpression>
 #include <array>
@@ -33,6 +35,18 @@ struct Busy {
     Busy() { QApplication::setOverrideCursor(Qt::WaitCursor); }
     ~Busy() { QApplication::restoreOverrideCursor(); }
 };
+
+// Files of the client that were changed here: their place, and where the own version is.
+static std::vector<std::pair<QString, QString>> own_files(DbManager& db) {
+    std::vector<std::pair<QString, QString>> out;
+    const QString res = res_folder(db.path());
+    if (res.isEmpty()) return out;
+    try {
+        const ClientMods client(QFileInfo(res).absolutePath());
+        for (const QString& f : client.own_files()) out.emplace_back(f, client.own_file(f));
+    } catch (const DbError&) {}
+    return out;
+}
 
 ReviewPanel::ReviewPanel(Editor& editor, Names& names, QWidget* parent)
     : QWidget(parent), editor_(editor), db_(editor.db()), names_(names) {
@@ -53,6 +67,9 @@ ReviewPanel::ReviewPanel(Editor& editor, Names& names, QWidget* parent)
     apply_ = new QPushButton("Apply these changes");
     apply_->hide();
     auto* check = new QPushButton("Find broken references");
+    auto* all = new QPushButton("Check before publishing");
+    all->setToolTip("Everything your changes brought: references, files, names, shops, missions, zones");
+    connect(all, &QPushButton::clicked, this, &ReviewPanel::check_all);
     connect(import, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, "Import SQL", {}, "SQL (*.sql);;All files (*)");
         if (!path.isEmpty()) preview(path);
@@ -72,11 +89,13 @@ ReviewPanel::ReviewPanel(Editor& editor, Names& names, QWidget* parent)
     tree_->setAlternatingRowColors(true);
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
         const QVariant rowid = item->data(0, Qt::UserRole + 1);
+        const QVariant key = item->data(0, Qt::UserRole + 2);
         if (rowid.isValid()) emit go_to_row(item->data(0, Qt::UserRole).toString().toStdString(), rowid.toLongLong());
+        else if (key.isValid()) emit open_record(item->data(0, Qt::UserRole).toString().toStdString(), key.toLongLong());
     });
 
     auto* top = new QHBoxLayout;
-    for (auto* b : {changes_, other, save_, package_, server_, import, check, apply_}) top->addWidget(b);
+    for (auto* b : {changes_, all, package_, server_, save_, other, import, check, apply_}) top->addWidget(b);
     top->addStretch();
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
@@ -113,7 +132,7 @@ void ReviewPanel::compare_with(const std::string& path) {
         return;
     }
     compared_ = path;
-    package_->setEnabled(!diffs_.empty() || !package_text().isEmpty());
+    package_->setEnabled(!diffs_.empty() || !package_text().isEmpty() || !own_files(db_).empty());
     server_->setEnabled(!diffs_.empty());
     show_diffs(QString("Compared with %1").arg(QString::fromStdString(path)));
 }
@@ -279,13 +298,14 @@ void ReviewPanel::ask_package() {
     auto* list = new QListWidget;
     list->setMinimumSize(520, 150);
     const QString res = res_folder(db_.path());
-    auto add = [list, res](const QString& place, bool on) {
+    auto add = [list, res](const QString& place, bool on, const QString& from = {}) {
         for (int i = 0; i < list->count(); ++i)
             if (list->item(i)->text().compare(place, Qt::CaseInsensitive) == 0) return;
         auto* item = new QListWidgetItem(place, list);
         item->setCheckState(on ? Qt::Checked : Qt::Unchecked);
-        item->setData(Qt::UserRole, QDir(res).filePath(place.mid(4)));
+        item->setData(Qt::UserRole, from.isEmpty() ? QDir(res).filePath(place.mid(4)) : from);
     };
+    for (const auto& [place, file] : own_files(db_)) add(place, true, file);
     if (!res.isEmpty())
         try {
             Busy busy;
@@ -308,7 +328,7 @@ void ReviewPanel::ask_package() {
     form->addRow("Files", list);
     form->addRow("", more);
     auto* hint = new QLabel(res.isEmpty() ? "To add files, choose the client's res folder in the Preview tab of any object."
-                                          : "Ticked: files that only your changes name. Not ticked: textures and animations those use; tick the ones you made. Leave out the game's own files.");
+                                          : "Ticked: files you changed in this program, and those that only your changes name. Not ticked: textures and animations those use; tick the ones you made. Leave out the game's own files.");
     hint->setWordWrap(true);
     hint->setStyleSheet("color: gray;");
     form->addRow("", hint);
@@ -333,6 +353,56 @@ void ReviewPanel::ask_package() {
     for (int i = 0; i < list->count(); ++i)
         if (list->item(i)->checkState() == Qt::Checked) files.emplace_back(list->item(i)->text(), list->item(i)->data(Qt::UserRole).toString());
     save_package(made, path, files);
+}
+
+int ReviewPanel::check_all() {
+    if (!db_.is_open()) return 0;
+    tree_->clear();
+    diffs_.clear();
+    for (auto* b : {save_, package_, server_}) b->setEnabled(false);
+    apply_->hide();
+    tree_->setHeaderLabels({"What", "", ""});
+    if (backup_.empty() || !QFileInfo::exists(QString::fromStdString(backup_))) {
+        title_->setText("There is no backup from before your changes, so there is nothing to compare with.");
+        return 0;
+    }
+    Busy busy;
+    std::vector<Finding> found;
+    try {
+        found = check_before_publishing(db_, names_, backup_, [this](const QString& what) {
+            title_->setText("Checking: " + what + "…");
+            title_->repaint();
+        });
+    } catch (const DbError& e) {
+        title_->setText(QString::fromUtf8(e.what()));
+        return 0;
+    }
+    std::map<std::pair<Finding::Level, QString>, QTreeWidgetItem*> groups;
+    int wrong = 0, look = 0;
+    QFont bold = tree_->font();
+    bold.setBold(true);
+    for (const Finding& f : found) {
+        wrong += f.level == Finding::Level::Wrong;
+        look += f.level == Finding::Level::Look;
+        auto*& top = groups[{f.level, f.what}];
+        if (!top) {
+            top = new QTreeWidgetItem(tree_, {f.what});
+            top->setIcon(0, style()->standardIcon(f.level == Finding::Level::Wrong ? QStyle::SP_MessageBoxCritical : f.level == Finding::Level::Look ? QStyle::SP_MessageBoxWarning : QStyle::SP_MessageBoxInformation));
+            top->setFont(0, bold);
+            top->setExpanded(true);
+        }
+        auto* item = new QTreeWidgetItem(top, {f.text});
+        item->setToolTip(0, f.text);
+        item->setData(0, Qt::UserRole, QString::fromStdString(f.table));
+        if (f.rowid >= 0) item->setData(0, Qt::UserRole + 1, f.rowid);
+        else if (f.key >= 0) item->setData(0, Qt::UserRole + 2, f.key);
+        item->setFirstColumnSpanned(true);
+    }
+    for (const auto& [kind, top] : groups)
+        if (kind.first != Finding::Level::Note) top->setText(0, QString("%1 (%2)").arg(kind.second).arg(top->childCount()));
+    title_->setText(!wrong && !look ? QString("Nothing wrong was found in your changes.")
+                                    : QString("Wrong: %1. To look at: %2. Only what your changes brought is listed; double-click goes there.").arg(wrong).arg(look));
+    return wrong;
 }
 
 void ReviewPanel::save_sql() {
@@ -363,65 +433,28 @@ void ReviewPanel::check_references() {
             old.emplace();
             old->open(backup_, false);
         } catch (const DbError&) { old.reset(); }
-    int total = 0, fresh = 0;
-    std::vector<QTreeWidgetItem*> tops;
-    using Line = std::array<QVariant, 3>;  // rowid, value, first column
-    auto report = [&](const QString& title, const std::string& table, const std::string& sql) {
-        std::vector<Line> rows;
-        try {
-            db_.query(sql, [&](sqlite3_stmt* s) { rows.push_back({db_.value(s, 0), db_.value(s, 1), db_.value(s, 2)}); });
-        } catch (const DbError&) { return; }  // a version without that table or column
-        if (rows.empty()) return;
-        std::map<QString, int> before;
-        const auto name = [](const Line& l) { return shown(l[1]) + QChar(0x1f) + shown(l[2]); };
-        if (old)
-            try {
-                old->query(sql, [&](sqlite3_stmt* s) { ++before[name({QVariant(), old->value(s, 1), old->value(s, 2)})]; });
-            } catch (const DbError&) {}
-        std::vector<bool> is_new;
-        for (const Line& l : rows) {
-            const auto it = before.find(name(l));
-            is_new.push_back(old && (it == before.end() || it->second-- <= 0));
-        }
-        const int count = static_cast<int>(std::count(is_new.begin(), is_new.end(), true));
-        total += static_cast<int>(rows.size());
+    int total = 0, fresh = 0, fresh_groups = 0;
+    QFont bold = tree_->font();
+    bold.setBold(true);
+    for (const BrokenReferences& b : broken_references(db_, old ? &*old : nullptr)) {
+        const int count = b.fresh();
+        total += static_cast<int>(b.rows.size());
         fresh += count;
-        auto* top = new QTreeWidgetItem({QString("%1: %2 rows").arg(title).arg(rows.size()) + (count ? QString(", %1 new").arg(count) : QString())});
-        if (count) tree_->insertTopLevelItem(static_cast<int>(std::count_if(tops.begin(), tops.end(), [](const auto* t) { return t->data(0, Qt::UserRole + 2).toBool(); })), top);
+        auto* top = new QTreeWidgetItem({QString("%1: %2 rows").arg(b.title).arg(b.rows.size()) + (count ? QString(", %1 new").arg(count) : QString())});
+        if (count) tree_->insertTopLevelItem(fresh_groups++, top);
         else tree_->addTopLevelItem(top);
-        top->setData(0, Qt::UserRole + 2, count > 0);
-        tops.push_back(top);
-        QFont bold = tree_->font();
-        bold.setBold(true);
         for (const bool wanted : {true, false})
-            for (size_t i = 0; i < rows.size(); ++i) {
-                if (is_new[i] != wanted) continue;
-                auto* item = new QTreeWidgetItem(top, {QString::fromStdString(table) + (wanted ? "  (new)" : ""), shown(rows[i][1]), shown(rows[i][2])});
-                item->setData(0, Qt::UserRole, QString::fromStdString(table));
-                item->setData(0, Qt::UserRole + 1, rows[i][0]);
+            for (const auto& r : b.rows) {
+                if (r.fresh != wanted) continue;
+                auto* item = new QTreeWidgetItem(top, {QString::fromStdString(b.table) + (wanted ? "  (new)" : ""), shown(r.value), shown(r.first)});
+                item->setData(0, Qt::UserRole, QString::fromStdString(b.table));
+                item->setData(0, Qt::UserRole + 1, r.rowid);
                 if (wanted) item->setFont(0, bold);
             }
         if (count) {
             top->setFont(0, bold);
             top->setExpanded(true);
         }
-    };
-    for (const Relation& r : relations()) {
-        const std::string column = DbManager::quoted(r.column);
-        const auto names = db_.column_names(r.table);
-        if (names.empty()) continue;
-        // 0 and -1 stand for "none" in many columns.
-        report(QString("%1.%2 → %3 that is not there").arg(r.table, r.column, r.parent), r.table,
-               "SELECT rowid, " + column + ", " + DbManager::quoted(names.front()) + " FROM " + DbManager::quoted(r.table) + " WHERE " +
-               column + " NOT IN (0, -1) AND " + column + " NOT IN (SELECT " + DbManager::quoted(r.parent_column) + " FROM " +
-               DbManager::quoted(r.parent) + " WHERE " + DbManager::quoted(r.parent_column) + " IS NOT NULL);");
-    }
-    for (const ComponentType& c : component_types()) {
-        if (!*c.table) continue;
-        report(QString("Component %1 (%2) → %3 that is not there").arg(c.type).arg(c.name, c.table), "ComponentsRegistry",
-               "SELECT rowid, component_id, id FROM ComponentsRegistry WHERE component_type=" + std::to_string(c.type) +
-               " AND component_id > 0 AND component_id NOT IN (SELECT " + DbManager::quoted(c.key) + " FROM " + DbManager::quoted(c.table) +
-               " WHERE " + DbManager::quoted(c.key) + " IS NOT NULL);");
     }
     title_->setText((old ? fresh ? QString("%1 references lead nowhere since your changes; they come first. %2 more did before.").arg(fresh).arg(total - fresh)
                                  : QString("Your changes left no reference that leads nowhere. %1 did before them, most of them in the game's own data.").arg(total)

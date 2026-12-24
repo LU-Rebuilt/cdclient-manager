@@ -40,6 +40,7 @@ private slots:
     void export_fdb();
     void export_sqlite();
     void load_locale();
+    void unpack();
     void go_to_row(const std::string& table, int64_t rowid);
     void show_error(const QString& message);
     void on_status_message(const QString& msg);
