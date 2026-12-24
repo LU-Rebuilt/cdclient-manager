@@ -38,6 +38,7 @@ public:
 private slots:
     void on_open_file();
     void export_fdb();
+    void export_sqlite();
     void load_locale();
     void go_to_row(const std::string& table, int64_t rowid);
     void show_error(const QString& message);

@@ -10,6 +10,7 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QUndoView>
+#include <functional>
 #include <QApplication>
 #include <QSettings>
 
@@ -105,6 +106,7 @@ void MainWindow::setup_menus() {
     auto* file_menu = menuBar()->addMenu("&File");
     file_menu->addAction("&Open…", QKeySequence::Open, this, &MainWindow::on_open_file);
     file_menu->addAction("&Export as cdclient.fdb…", QKeySequence("Ctrl+E"), this, &MainWindow::export_fdb);
+    file_menu->addAction("Save a &copy for other tools (SQLite)…", this, &MainWindow::export_sqlite);
     file_menu->addAction("Load game &text (locale.xml)…", this, &MainWindow::load_locale);
     file_menu->addSeparator();
     file_menu->addAction("&Quit", QKeySequence::Quit, qApp, &QApplication::quit);
@@ -225,20 +227,35 @@ void MainWindow::open_database(const std::string& chosen) {
                                  .arg(QString::fromStdString(path), QFileInfo(QString::fromStdString(backup)).fileName()), 15000);
 }
 
+static QString exported(const std::function<void()>& write) {
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QString error;
+    try {
+        write();
+    } catch (const DbError& e) {
+        error = QString::fromUtf8(e.what());
+    }
+    QApplication::restoreOverrideCursor();
+    return error;
+}
+
 void MainWindow::export_fdb() {
     if (!db_.is_open()) return;
     const QString path = QFileDialog::getSaveFileName(this, "Export as .fdb",
         QSettings().value("last_folder", QDir::homePath()).toString() + "/cdclient.fdb", "LEGO Universe database (*.fdb)");
     if (path.isEmpty()) return;
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    QString error;
-    try {
-        write_fdb(db_, path.toStdString());
-    } catch (const DbError& e) {
-        error = QString::fromUtf8(e.what());
-    }
-    QApplication::restoreOverrideCursor();
+    const QString error = exported([&] { write_fdb(db_, path.toStdString()); });
     if (error.isEmpty()) statusBar()->showMessage("Exported " + path, 10000);
+    else show_error(error);
+}
+
+void MainWindow::export_sqlite() {
+    if (!db_.is_open()) return;
+    const QString path = QFileDialog::getSaveFileName(this, "Save a copy for other tools",
+        QSettings().value("last_folder", QDir::homePath()).toString() + "/cdclient copy.sqlite", "SQLite databases (*.sqlite)");
+    if (path.isEmpty()) return;
+    const QString error = exported([&] { write_sqlite(db_, path.toStdString()); });
+    if (error.isEmpty()) statusBar()->showMessage("Saved " + path + ". Edits made here from now on are not in it.", 10000);
     else show_error(error);
 }
 

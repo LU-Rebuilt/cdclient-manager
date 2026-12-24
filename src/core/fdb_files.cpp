@@ -4,21 +4,42 @@
 #include "netdevil/database/fdb/fdb_writer.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QSaveFile>
 #include <QTemporaryDir>
 
 namespace resource_manager {
 
-void fdb_to_sqlite(const std::string& fdb_path, const std::string& sqlite_path) {
+static void convert(const std::string& fdb_path, const std::string& sqlite_path, bool utf8_text) {
     QFile in(QString::fromStdString(fdb_path));
     if (!in.open(QIODevice::ReadOnly)) throw DbError("Could not open " + fdb_path);
     const QByteArray data = in.readAll();
     try {
         lu::assets::fdb_to_sqlite_direct({reinterpret_cast<const uint8_t*>(data.constData()), static_cast<size_t>(data.size())},
-                                         sqlite_path);
+                                         sqlite_path, utf8_text);
     } catch (const std::exception& e) {
         throw DbError(e.what());
     }
+}
+
+void fdb_to_sqlite(const std::string& fdb_path, const std::string& sqlite_path) { convert(fdb_path, sqlite_path, false); }
+
+void write_sqlite(DbManager& db, const std::string& path) {
+    const QString to = QString::fromStdString(path);
+    if (db.is_open() && QFileInfo(to) == QFileInfo(QString::fromStdString(db.path()))) throw DbError("That file is open. Choose another name.");
+    QTemporaryDir dir;
+    const std::string fdb = dir.filePath("export.fdb").toStdString();
+    write_fdb(db, fdb);
+    const QString part = to + ".part";
+    QFile::remove(part);
+    try {
+        convert(fdb, part.toStdString(), true);
+    } catch (const DbError&) {
+        QFile::remove(part);
+        throw;
+    }
+    if (QFile::exists(to) && !QFile::remove(to)) throw DbError("Could not replace " + path);
+    if (!QFile::rename(part, to)) throw DbError("Could not write " + path);
 }
 
 void write_fdb(DbManager& db, const std::string& fdb_path) {
