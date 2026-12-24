@@ -111,6 +111,10 @@ add_executable(resource_manager
     src/core/number_files.cpp                   src/core/number_files.h
     src/core/uses.cpp                           src/core/uses.h
     src/panels/uses_view.cpp                    src/panels/uses_view.h
+    src/core/lua_code.cpp                       src/core/lua_code.h
+    src/core/scripts.cpp                        src/core/scripts.h
+    src/panels/script_edit.cpp                  src/panels/script_edit.h
+    src/panels/scripts_panel.cpp                src/panels/scripts_panel.h
     src/core/package.cpp                        src/core/package.h
     src/core/db_mods.cpp                        src/core/db_mods.h
     src/core/zip_file.cpp                       src/core/zip_file.h
@@ -243,6 +247,10 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/number_files.cpp
         src/core/uses.cpp
         src/panels/uses_view.cpp                    src/panels/uses_view.h
+        src/core/lua_code.cpp
+        src/core/scripts.cpp
+        src/panels/script_edit.cpp                  src/panels/script_edit.h
+        src/panels/scripts_panel.cpp                src/panels/scripts_panel.h
         src/core/package.cpp
         src/core/db_mods.cpp
         src/core/zip_file.cpp

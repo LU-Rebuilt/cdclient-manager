@@ -4,10 +4,12 @@
 #include "client_mods.h"
 #include "compare.h"
 #include "locale_file.h"
+#include "lua_code.h"
 #include "mission_graph.h"
 #include "model_animations.h"
 #include "numbers.h"
 #include "package.h"
+#include "scripts.h"
 #include "zone_edit.h"
 #include "zone_files.h"
 
@@ -108,6 +110,10 @@ QString fault_in(const QString& path) {
     try {
         if (kind == "nif") lu::assets::nif_parse(data);
         else if (kind == "luz") lu::assets::luz_parse(data);
+        else if (kind == "lua") {
+            if (!bytes.startsWith("\x1bLua"))
+                if (const auto error = read_lua(ScriptText(bytes).text()).error) return QString("has a mistake in line %1: %2").arg(error->line).arg(error->text);
+        }
         else if (kind == "dds") {
             const auto dds = lu::assets::dds_parse_header(data);
             auto power = [](auto n) { return n > 0 && (n & (n - 1)) == 0; };
