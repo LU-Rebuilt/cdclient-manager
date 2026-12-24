@@ -132,8 +132,10 @@ void MainWindow::setup_menus() {
             QString("<h3>LU Resource Manager %1</h3>"
                     "<p>An editor for the database, the text and the files of the LEGO Universe client.</p>"
                     "<p><a href=\"https://github.com/LU-Rebuilt/resource-manager\">github.com/LU-Rebuilt/resource-manager</a><br>"
-                    "Free software under the GNU Affero General Public License, version 3.</p>"
-                    "<p>LEGO is a trademark of the LEGO Group, which has nothing to do with this program.</p>").arg(QApplication::applicationVersion()));
+                    "Copyright (C) 2026 the LU-Rebuilt contributors<br>"
+                    "Free software under the GNU Affero General Public License, version 3. The licenses of the libraries in it are in THIRD_PARTY_NOTICES.</p>"
+                    "<p>LEGO Universe was developed by NetDevil and published by the LEGO Group. LEGO and LEGO Universe are trademarks of the LEGO Group. "
+                    "This project is not affiliated with or endorsed by the LEGO Group, NetDevil or Gazillion Entertainment.</p>").arg(QApplication::applicationVersion()));
     });
 }
 

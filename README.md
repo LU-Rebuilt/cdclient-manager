@@ -75,6 +75,14 @@ Dependencies fetched automatically:
 - [gfx-editor](https://github.com/LU-Rebuilt/gfx-editor) — the drawing of minifigs' prints
 - [nlohmann/json](https://github.com/nlohmann/json) — JSON for behavior schema
 
-## License
+## License and credit
 
-[GNU Affero General Public License v3.0](https://www.gnu.org/licenses/agpl-3.0.html) (AGPLv3)
+Copyright (C) 2026 [the LU-Rebuilt contributors](https://github.com/LU-Rebuilt). Free software under the [GNU Affero General Public License, version 3](LICENSE): use it, change it and pass it on, but keep the copyright line and the license, say what you changed, and offer the source code, also to people who only use it over a network. What you make with it is yours; the license is about the program, not about your mods.
+
+You do not have to name us anywhere else. If you would like to:
+
+> Made with [LU Resource Manager](https://github.com/LU-Rebuilt/resource-manager) by the LU-Rebuilt contributors
+
+The libraries in it have licenses of their own: [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+
+LEGO and LEGO Universe are trademarks of the LEGO Group. This project is not affiliated with or endorsed by the LEGO Group, NetDevil or Gazillion Entertainment. The game's own files are not covered by this license.
