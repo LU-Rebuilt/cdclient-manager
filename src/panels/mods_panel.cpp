@@ -54,6 +54,9 @@ ModsPanel::ModsPanel(Editor& editor, QWidget* parent) : QWidget(parent), editor_
     layout->addWidget(about_);
     layout->addWidget(tree_, 1);
     layout->addLayout(buttons);
+    connect(&editor_, &Editor::changed, this, [this](const std::vector<Change>& changes) {
+        if (isVisible() && std::any_of(changes.begin(), changes.end(), [](const Change& c) { return c.kind == Change::Kind::File || c.table == "_mods"; })) reload();
+    });
     reload();
 }
 
@@ -173,7 +176,8 @@ bool ModsPanel::install(const QString& path, bool ask) {
 }
 
 bool ModsPanel::remove(const QString& chosen, bool ask) {
-    const QString name = chosen;
+    const QString name = chosen;  // the tree is filled again
+    reload();                     // an undo can have changed files meanwhile
     QString id;
     if (mods_) for (const auto& m : mods_->mods()) if (m.name == name) id = m.id;
     const auto merged = db_mods(db_);
