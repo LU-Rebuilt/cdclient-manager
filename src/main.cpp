@@ -11,9 +11,11 @@
 // If a path is given, loads it immediately. Otherwise use File > Open.
 
 #include "main_window.h"
+#include "appearance.h"
 
 #include <QApplication>
 #include <QFile>
+#include <QMenuBar>
 #include <QSettings>
 #include <QSurfaceFormat>
 
@@ -31,7 +33,9 @@ int main(int argc, char* argv[]) {
     app.setApplicationName("CDClientManager");
     app.setApplicationVersion(CDCLIENT_MANAGER_VERSION);
 
+    qt_common::applyAppearance();  // before the window is made
     cdclient_manager::MainWindow window;
+    qt_common::addAppearanceMenu(window.menuBar());
     window.show();
 
     if (argc > 1) {

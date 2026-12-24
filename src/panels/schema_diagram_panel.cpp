@@ -7,6 +7,7 @@
 #include <QStyleOptionGraphicsItem>
 #include <QFont>
 #include <QFontMetrics>
+#include <QApplication>
 #include <QPen>
 #include <QBrush>
 #include <QWheelEvent>
@@ -74,6 +75,8 @@ QRectF TableBoxItem::boundingRect() const {
 
 void TableBoxItem::paint(QPainter* p, const QStyleOptionGraphicsItem*, QWidget*) {
     QRectF r = boundingRect();
+    const bool dark = QApplication::palette().color(QPalette::Base).lightness() < 128;
+    auto shade = [dark](int light, int in_dark) { const int v = dark ? in_dark : light; return QColor(v, v, v); };
 
     // Shadow
     p->setPen(Qt::NoPen);
@@ -81,8 +84,8 @@ void TableBoxItem::paint(QPainter* p, const QStyleOptionGraphicsItem*, QWidget*)
     p->drawRoundedRect(r.adjusted(3,3,3,3), 4, 4);
 
     // Body
-    p->setBrush(highlighted_ ? QColor(255,255,220) : QColor(248,248,248));
-    p->setPen(QPen(highlighted_ ? QColor(200,150,0) : QColor(160,160,160), highlighted_ ? 2 : 1));
+    p->setBrush(highlighted_ ? (dark ? QColor(80,70,30) : QColor(255,255,220)) : shade(248, 52));
+    p->setPen(QPen(highlighted_ ? QColor(200,150,0) : shade(160, 95), highlighted_ ? 2 : 1));
     p->drawRoundedRect(r, 4, 4);
 
     // Header bar
@@ -111,10 +114,10 @@ void TableBoxItem::paint(QPainter* p, const QStyleOptionGraphicsItem*, QWidget*)
         int y = kHeaderH + i * kRowH;
         if (i % 2 == 0) {
             p->setPen(Qt::NoPen);
-            p->setBrush(QColor(240,240,240));
+            p->setBrush(highlighted_ && dark ? QColor(92,81,38) : shade(240, 60));
             p->drawRect(1, y, kWidth-2, kRowH);
         }
-        p->setPen(QColor(60,60,60));
+        p->setPen(shade(60, 225));
         p->drawText(QRectF(8, y, kWidth-16, kRowH),
                     Qt::AlignVCenter | Qt::AlignLeft,
                     QString::fromStdString(columns_[i]));
@@ -123,9 +126,9 @@ void TableBoxItem::paint(QPainter* p, const QStyleOptionGraphicsItem*, QWidget*)
     if (int(columns_.size()) > kMaxRows) {
         int y = kHeaderH + visible * kRowH;
         p->setPen(Qt::NoPen);
-        p->setBrush(QColor(230,230,230));
+        p->setBrush(shade(230, 68));
         p->drawRect(1, y, kWidth-2, kRowH);
-        p->setPen(QColor(120,120,120));
+        p->setPen(shade(120, 160));
         f.setItalic(true);
         p->setFont(f);
         p->drawText(QRectF(8, y, kWidth-16, kRowH),
@@ -135,7 +138,7 @@ void TableBoxItem::paint(QPainter* p, const QStyleOptionGraphicsItem*, QWidget*)
         p->setFont(f);
     }
     // Bottom border
-    p->setPen(QPen(QColor(160,160,160), 1));
+    p->setPen(QPen(shade(160, 95), 1));
     p->setBrush(Qt::NoBrush);
     p->drawRoundedRect(r, 4, 4);
 }
@@ -211,7 +214,7 @@ void FkLineItem::paint(QPainter* p, const QStyleOptionGraphicsItem*, QWidget*) {
     // Column label at midpoint
     if (highlighted_ && !column_.empty()) {
         QPointF mid = path.pointAtPercent(0.5);
-        p->setPen(QColor(80,40,0));
+        p->setPen(QApplication::palette().color(QPalette::Base).lightness() < 128 ? QColor(255,190,130) : QColor(80,40,0));
         QFont f = p->font();
         f.setPointSize(7);
         p->setFont(f);
