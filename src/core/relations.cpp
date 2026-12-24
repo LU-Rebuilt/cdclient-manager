@@ -241,6 +241,7 @@ const Source* source(const std::string& table) {
         {"Icons", "IconID", "COALESCE(NULLIF(IconName,''), IconPath)", ""},
         {"BehaviorEffect", "effectID", "COALESCE(NULLIF(effectName,''), effectType)", ""},
         {"BehaviorTemplateName", "templateID", "name", ""},
+        {"BehaviorTemplate", "behaviorID", "(SELECT n.name FROM BehaviorTemplateName n WHERE n.templateID=BehaviorTemplate.templateID)", ""},
         {"AnimationIndex", "animationGroupID", "description", ""},
         {"Emotes", "id", "animationName", ""},
         {"mapShaders", "id", "label", ""},

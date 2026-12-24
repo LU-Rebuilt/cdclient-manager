@@ -11,6 +11,7 @@
 #include "form_panel.h"
 #include "preview_view.h"
 #include "sources_view.h"
+#include "uses_view.h"
 #include "zone_view.h"
 
 #include <QComboBox>
@@ -37,6 +38,7 @@ public:
     void open(const std::string& table, qlonglong key);
     static bool shows(const std::string& table);
     qlonglong current() const { return key_; }
+    UsesView* uses() const { return uses_; }
     FormPanel* form() const { return form_; }
     // After another locale.xml was loaded.
     void reload_languages();
@@ -103,6 +105,7 @@ private:
     ZoneView* zone_;
     AnimationsView* animations_;
     ObjectZonesView* stands_;
+    UsesView* uses_;
     PreviewView* preview_;       // the tab
     PreviewView* beside_form_;
     QSplitter* form_page_;

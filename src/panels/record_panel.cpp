@@ -36,6 +36,7 @@ const std::vector<RecordPanel::Kind>& RecordPanel::kinds() {
         {"Missions", "Missions", "id", {{"MissionText", "id", ""}, {"MissionTasks", "id", "uid"}},
          {{"MissionNPCComponent", "missionID", ""}, {"MissionEmail", "missionID", "ID"}}},
         {"Skills", "SkillBehavior", "skillID", {}, {{"ObjectSkills", "skillID", ""}, {"ItemSetSkills", "SkillID", ""}}},
+        {"Behaviors", "BehaviorTemplate", "behaviorID", {{"BehaviorParameter", "behaviorID", ""}}, {}},
         {"Activities", "Activities", "ActivityID", {{"ActivityRewards", "objectTemplate", ""}, {"ActivityText", "activityID", ""}},
          {{"RebuildComponent", "activityID", ""}}},
         {"Zones", "ZoneTable", "zoneID", {{"ZoneSummary", "zoneID", "_uniqueID"}, {"ZoneLoadingTips", "zoneid", "id"}},
@@ -114,6 +115,10 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     views_->addTab(animations_, "Animations");
     stands_ = new ObjectZonesView(db_, names_);
     views_->addTab(stands_, "Where it stands");
+    uses_ = new UsesView(db_, names_);
+    views_->addTab(uses_, "Used by");
+    connect(uses_, &UsesView::open_record, this, &RecordPanel::open);
+    connect(uses_, &UsesView::go_to_row, this, &RecordPanel::go_to_row);
     connect(stands_, &ObjectZonesView::open_record, this, &RecordPanel::open);
     connect(zone_, &ZoneView::open_record, this, &RecordPanel::open);
     connect(sources_, &SourcesView::open_record, this, &RecordPanel::open);
@@ -361,6 +366,7 @@ void RecordPanel::show_current() {
         views_->setTabVisible(4, open_one && table == "Objects");
         views_->setTabVisible(5, open_one && table == "ZoneTable");
         views_->setTabVisible(7, open_one && table == "Objects");
+        views_->setTabVisible(8, open_one);
         views_->setTabVisible(6, open_one && table == "Objects" && !animation_groups(db_, key_).empty());
         views_->setCurrentIndex(views_->isTabVisible(view_) ? view_ : has_form ? 0 : 1);
     }
@@ -452,6 +458,7 @@ void RecordPanel::fill_view() {
             beside_form_->show_minifig(look);
         }
     }
+    if (views_->currentWidget() == uses_) uses_->show_thing(kind().table, key_);
     if (views_->currentWidget() == chain_) chain_->show_mission(key_);
     if (views_->currentWidget() == zone_) zone_->show_zone(key_);
     if (views_->currentWidget() == stands_) stands_->show_object(key_);

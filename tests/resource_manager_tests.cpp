@@ -12,6 +12,7 @@
 #include "client_files.h"
 #include "client_mods.h"
 #include "number_files.h"
+#include "uses.h"
 #include "zip_file.h"
 #include "netdevil/common/ldf/ldf_reader.h"
 #include "netdevil/zone/lvl/lvl_reader.h"
@@ -525,6 +526,35 @@ static void test_skill_numbers() {
     CHECK(text("SELECT taskParam1 FROM MissionTasks WHERE uid=1;") == "1,37" && text("SELECT target || ' ' || targetGroup FROM MissionTasks WHERE uid=3;") == "37 37,34");
     undo.undo();
 
+    // Who names them. Mod b, as it was made
+    {
+        DbManager b;
+        b.open(file("b"), false);
+        Names names(b);
+        auto found = [&](const char* parent, qlonglong n) {
+            QStringList out;
+            for (const Use& u : uses_of(b, names, parent, n)) out << QString::fromStdString(u.table + "." + u.column + ">" + u.owner) + QString::number(u.key);
+            out.sort();
+            return out.join(" ");
+        };
+        CHECK(found("SkillBehavior", 36) == "BuffParameters.StringValue>BuffDefinitions1 ItemSetSkills.SkillID>ItemSets1 MissionTasks.target>Missions1 MissionTasks.targetGroup>Missions1 MissionTasks.taskParam1>Missions1 ObjectSkills.skillID>Objects7 SkillBehavior.oomSkillID>SkillBehavior36 SkillSets.slot3>SkillSets1");
+        CHECK(found("BehaviorTemplate", 13) == "BehaviorParameter.value>BehaviorTemplate12");  // not the 13 of its damage
+        CHECK(found("SkillBehavior", 3).isEmpty() && found("SkillBehavior", 0).isEmpty());
+        CHECK(skills_with_behavior(b, 14) == std::vector<qlonglong>{36} && skills_with_behavior(b, 10) == (std::vector<qlonglong>{1, 34, 36}));
+        UsesView view(b, names);
+        std::pair<std::string, qlonglong> opened;
+        QObject::connect(&view, &UsesView::open_record, [&](const std::string& t, qlonglong k) { opened = {t, k}; });
+        view.show_thing("BehaviorTemplate", 14);
+        const QTreeWidget* tree = view.tree();
+        CHECK(tree->topLevelItemCount() == 2);
+        view.activate(tree->topLevelItem(0)->child(0));
+        CHECK(opened == std::pair(std::string("SkillBehavior"), 36LL));
+        view.activate(tree->topLevelItem(1)->child(0));  // into behavior 12
+        CHECK(tree->topLevelItem(1)->child(0)->data(2, Qt::DisplayRole).toString() == "12");
+        view.back();
+        CHECK(tree->topLevelItem(1)->child(0)->data(2, Qt::DisplayRole).toString() == "14");
+    }
+
     // The one the game casts by itself is not given another number, and no other thing gets it
     {
         for (const char* m : {"c", "d"}) { DbManager from; from.open(file("base")); from.copy_to(file(m)); }
@@ -652,6 +682,35 @@ static void test_all_new_numbers(const char* path) {
                           "BehaviorTemplate.behaviorID", "ItemComponent.reqPrecondition", "Preconditions.targetLOT", "ItemComponent.currencyCosts", "Missions.randomPool"})
         CHECK(moved[c] > 0);
     if (db.has_table("SkillSets")) CHECK(moved["SkillSets.slot1"] == 10 && moved["SkillSets.slot4"] > 0);
+    {
+        std::map<std::string, std::vector<std::string>> columns;
+        for (const auto& t : db.table_names()) columns[t] = db.column_names(t);
+        auto own = [&](const char* thing) {
+            QStringList out;
+            for (const auto& [t, c] : rows_of_thing(thing, columns)) out << QString::fromStdString(t + "." + c);
+            out.sort();
+            printf("  %s: %s\n", thing, qPrintable(out.join(" ")));
+            return out;
+        };
+        CHECK(!own("Objects").contains("LootTable.itemid") && own("Objects").contains("ComponentsRegistry.id") && own("Missions").contains("MissionTasks.id") && own("LootTableIndex").contains("LootTable.LootTableIndex"));
+        own("SkillBehavior");
+        CHECK(own("BehaviorTemplate").contains("BehaviorParameter.behaviorID"));
+    }
+    // Every row that names an object, a skill or a mission by a foreign key is among its uses
+    Names names(db);
+    QElapsedTimer time;
+    time.start();
+    int things = 0;
+    for (const auto& [parent, table, column, step] : {std::tuple{"SkillBehavior", "ObjectSkills", "skillID", 60}, {"Objects", "LootTable", "itemid", 400}, {"Missions", "MissionNPCComponent", "missionID", 60}, {"BehaviorTemplate", "SkillBehavior", "behaviorID", 90}}) {
+        int i = 0;
+        for (qlonglong n : numbers_of(db, table, column)) {
+            if (i++ % step) continue;
+            ++things;
+            const auto uses = uses_of(db, names, parent, n);
+            CHECK(std::count_if(uses.begin(), uses.end(), [&](const Use& u) { return u.table == table && u.column == column; }) == db.first(std::string("SELECT COUNT(*) FROM ") + table + " WHERE " + column + "=?;", {n}).toInt());
+        }
+    }
+    printf("  uses: %d things, %lld ms each\n", things, time.elapsed() / std::max(things, 1));
     printf("  new numbers: %d behavior links, %zu columns changed\n", links, moved.size());
 }
 

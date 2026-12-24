@@ -512,7 +512,10 @@ std::vector<std::pair<std::string, std::string>> rows_of_thing(const std::string
         if (table != r.parent) continue;
         const auto known = columns.find(r.table);
         const TableKey* k = table_key(r.table);
-        if ((known != columns.end() && known->second.front() == r.column) || (k && std::string(k->columns.front()) == r.column)) add(r.table, r.column);
+        // Where several columns tell the rows apart the first of those counts: LootTable begins with
+        // the item, but its rows belong to the table of loot
+        const bool several = k && k->columns.size() > 1;
+        if ((!several && known != columns.end() && known->second.front() == r.column) || (k && std::string(k->columns.front()) == r.column)) add(r.table, r.column);
     }
     return out;
 }

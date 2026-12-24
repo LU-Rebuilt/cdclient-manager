@@ -104,6 +104,8 @@ add_executable(resource_manager
     src/core/merge.cpp                          src/core/merge.h
     src/core/numbers.cpp                        src/core/numbers.h
     src/core/number_files.cpp                   src/core/number_files.h
+    src/core/uses.cpp                           src/core/uses.h
+    src/panels/uses_view.cpp                    src/panels/uses_view.h
     src/core/package.cpp                        src/core/package.h
     src/core/zip_file.cpp                       src/core/zip_file.h
     src/core/client_mods.cpp                    src/core/client_mods.h
@@ -217,6 +219,8 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/merge.cpp
         src/core/numbers.cpp
         src/core/number_files.cpp
+        src/core/uses.cpp
+        src/panels/uses_view.cpp                    src/panels/uses_view.h
         src/core/package.cpp
         src/core/zip_file.cpp
         src/core/client_mods.cpp
