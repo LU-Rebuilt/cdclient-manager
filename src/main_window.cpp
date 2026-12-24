@@ -121,6 +121,16 @@ void MainWindow::setup_menus() {
     view_menu->addAction("&ER Diagram",      this, [this]{ tabs_->setCurrentWidget(diagram_panel_); }, QKeySequence("Ctrl+D"));
     view_menu->addAction("Loot && &Vendors", this, [this]{ tabs_->setCurrentWidget(loot_panel_); },   QKeySequence("Ctrl+L"));
     view_menu->addAction("&Skill Editor",    this, [this]{ tabs_->setCurrentWidget(skill_panel_); },  QKeySequence("Ctrl+K"));
+
+    auto* help_menu = menuBar()->addMenu("&Help");
+    help_menu->addAction("&About", this, [this] {
+        QMessageBox::about(this, "About CDClient Manager",
+            QString("<h3>CDClient Manager %1</h3>"
+                    "<p>An editor for the client database of LEGO Universe.</p>"
+                    "<p><a href=\"https://github.com/LU-Rebuilt/cdclient-manager\">github.com/LU-Rebuilt/cdclient-manager</a><br>"
+                    "Free software under the GNU Affero General Public License, version 3.</p>"
+                    "<p>LEGO is a trademark of the LEGO Group, which has nothing to do with this program.</p>").arg(QApplication::applicationVersion()));
+    });
 }
 
 void MainWindow::setup_undo_dock() {

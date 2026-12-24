@@ -1,8 +1,16 @@
 # cdclient-manager
 
-> **Work in progress**
+An editor for the client database (CDClient) of LEGO Universe: objects, missions, items, enemies, loot, shops, skills, zones and their text, as forms, lists and tables.
 
-Qt6-based CDClient database manager for LEGO Universe.
+## Getting started
+
+1. Download it from the [releases](https://github.com/LU-Rebuilt/cdclient-manager/releases):
+   - **Windows** 10 or newer: unpack the zip and start `cdclient_manager.exe`
+   - **macOS** (Intel and Apple silicon): the app is not signed by a known developer, so open it the first time with a right-click and *Open*, or allow it in *System Settings > Privacy & Security*
+   - **Linux**: needs Qt 6.7 or newer (Widgets, OpenGL) and glibc 2.38 from your system; else build it as below
+2. *File > Open*: `cdclient.fdb` from a client's `res` folder, or a `.sqlite` made from one. Work on a copy of the client
+3. For models, icons and zones, the client's files must be unpacked; choose its `res` folder in the *Preview* tab of any object
+4. *File > Export as cdclient.fdb* writes the file for the game
 
 ## Features
 
@@ -52,7 +60,7 @@ Requires CMake 3.25+, C++20, and Qt6 (Widgets + Sql).
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
+cmake --build build --parallel 4
 ```
 
 Dependencies fetched automatically:

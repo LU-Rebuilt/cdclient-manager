@@ -29,6 +29,7 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setOrganizationName("LU-Rebuilt");
     app.setApplicationName("CDClientManager");
+    app.setApplicationVersion(CDCLIENT_MANAGER_VERSION);
 
     cdclient_manager::MainWindow window;
     window.show();

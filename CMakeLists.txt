@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
-project(cdclient-manager VERSION 0.1.0 LANGUAGES CXX DESCRIPTION "LEGO Universe CDClient database manager")
+project(cdclient-manager VERSION 1.0.0 LANGUAGES CXX DESCRIPTION "LEGO Universe CDClient database manager")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -142,6 +142,7 @@ add_executable(cdclient_manager
     ${SKILL_EDITOR}/undo_commands.cpp          ${SKILL_EDITOR}/undo_commands.h
     ${SKILL_EDITOR}/zoomable_view.h
 )
+target_compile_definitions(cdclient_manager PRIVATE CDCLIENT_MANAGER_VERSION="${PROJECT_VERSION}-beta.1")
 target_link_libraries(cdclient_manager PRIVATE
     qt_common
     gl_viewport
