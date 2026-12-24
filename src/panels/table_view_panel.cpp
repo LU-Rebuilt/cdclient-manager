@@ -1,5 +1,6 @@
 #include "table_view_panel.h"
 #include "picker.h"
+#include "picture_dialog.h"
 
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -238,6 +239,10 @@ void TableViewPanel::context_menu(const QPoint& pos) {
             load_table(to.parent, DbManager::quoted(to.parent_column) + " = " + std::to_string(value.toLongLong()),
                        QString("%1 = %2").arg(to.parent_column, value.toString()));
         });
+        if (names_icon(table, column)) {
+            menu.addAction("New picture…", this, [this, table, rowid, column] { ask_new_icon(this, editor_, table, rowid, column); });
+            menu.addAction("Save as PNG…", this, [this, table, rowid, column] { save_icon(this, editor_, table, rowid, column); });
+        }
         menu.addSeparator();
     }
     // Who refers to this row, by the columns others use for it

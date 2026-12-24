@@ -2,6 +2,7 @@
 #include "core/goods.h"
 #include "npc_dialog.h"
 #include "picker.h"
+#include "picture_dialog.h"
 
 #include <QCheckBox>
 #include <QDialog>
@@ -109,6 +110,7 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     views_->addTab(sources_, "Where from");
     views_->addTab(chain_, "Chain");
     preview_ = new PreviewView(db_);
+    preview_->add_textures(editor_);
     views_->addTab(preview_, "Preview");
     zone_ = new ZoneView(db_, names_);
     views_->addTab(zone_, "What is there");
@@ -180,6 +182,8 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
         show_current();
     });
     connect(&editor_, &Editor::changed, this, [this, refresh](const std::vector<Change>& changes) {
+        if (std::any_of(changes.begin(), changes.end(), [](const Change& c) { return c.kind == Change::Kind::File; }))
+            for (PreviewView* p : {preview_, beside_form_, animations_->preview()}) p->files_changed();
         for (const Change& c : changes)
             if (c.table == kind().table || (c.kind == Change::Kind::Text && c.table.starts_with(std::string(kind().table) + "_")))
                 list_->setProperty("stale", true);
@@ -515,6 +519,10 @@ void RecordPanel::context_menu(const QPoint& pos) {
                 else emit go_to_row(parent, at.toLongLong());
             });
             go->setEnabled(at.isValid());
+        }
+        if (names_icon(table, column)) {
+            menu.addAction("New picture…", this, [this, table, rowid, column] { ask_new_icon(this, editor_, table, rowid, column); });
+            menu.addAction("Save as PNG…", this, [this, table, rowid, column] { save_icon(this, editor_, table, rowid, column); });
         }
         menu.addAction("Set to NULL", this, [this, table, rowid, column] { editor_.set(table, rowid, column, {}); })->setEnabled(value.isValid());
         menu.addSeparator();

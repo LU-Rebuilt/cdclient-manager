@@ -11,6 +11,8 @@
 #include "checks.h"
 #include "client_files.h"
 #include "client_mods.h"
+#include "dds_encoder.h"
+#include "pictures.h"
 #include "number_files.h"
 #include "uses.h"
 #include "zip_file.h"
@@ -25,6 +27,8 @@
 #include "panels/levels_panel.h"
 #include "panels/lists_panel.h"
 #include "panels/outline_view.h"
+#include "panels/picture_dialog.h"
+#include "panels/textures_view.h"
 #include "panels/record_panel.h"
 #include "panels/merge_panel.h"
 #include "panels/mods_panel.h"
@@ -2425,6 +2429,289 @@ static void test_lists(const char* path) {
     CHECK(csv.open(QIODevice::ReadOnly) && csv.readLine().startsWith("\xEF\xBB\xBFLOT,Name,"));
 }
 
+// How near two pictures are, in dB; 30 and more look the same. Colors only where `a` is not clear.
+static double likeness(const QImage& a, const QImage& b, bool alpha) {
+    if (a.isNull() || a.size() != b.size()) return 0;
+    double sum = 0, n = 0;
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x) {
+            const QRgb p = a.pixel(x, y), q = b.pixel(x, y);
+            if (alpha) {
+                sum += std::pow(qAlpha(p) - qAlpha(q), 2);
+                ++n;
+            } else if (qAlpha(p)) {
+                sum += std::pow(qRed(p) - qRed(q), 2) + std::pow(qGreen(p) - qGreen(q), 2) + std::pow(qBlue(p) - qBlue(q), 2);
+                n += 3;
+            }
+        }
+    return sum == 0 ? 100 : 10 * std::log10(65025 * n / sum);
+}
+
+// A round thing with a soft edge, a shine and nothing around it
+static QImage drawn(int width, int height) {
+    QImage out(width, height, QImage::Format_RGBA8888);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const double u = 2.0 * x / width - 1, v = 2.0 * y / height - 1, r = std::sqrt(u * u + v * v);
+            const int a = static_cast<int>(std::clamp((0.9 - r) * 6, 0.0, 1.0) * 255);
+            out.setPixelColor(x, y, a ? QColor(static_cast<int>(128 + 100 * u), static_cast<int>(120 - 90 * v), static_cast<int>(200 * (1 - r) + 20), a) : QColor(0, 0, 0, 0));
+        }
+    return out;
+}
+
+static void test_pictures() {
+    QTemporaryDir dir;
+    auto put = [&](const char* name, const QByteArray& bytes) {
+        QFile f(dir.filePath(name));
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+        return dir.filePath(name);
+    };
+    auto refused = [](const auto& step) {
+        try { step(); } catch (const DbError&) { return true; }
+        return false;
+    };
+    const QImage round = drawn(128, 128);
+
+    // An icon: what the game reads is near to what went in
+    const QByteArray icon = icon_dds(round, {128, 128});
+    const DdsAbout about = about_dds(icon);
+    CHECK(about.plain && about.size == QSize(128, 128) && about.format == "DXT5" && about.levels == 1 && icon.size() == 128 + 128 * 128);
+    CHECK(icon.mid(8, 4) == QByteArray("\x07\x10\x08\x00", 4) && icon.mid(108, 4) == QByteArray("\x00\x10\x00\x00", 4));  // as the client's own
+    const QImage back = decode_dds(icon);
+    CHECK(likeness(round, back, false) > 35 && likeness(round, back, true) > 40);
+    CHECK(back.pixelColor(0, 0).alpha() == 0 && back.pixelColor(64, 64).alpha() == 255);
+    // The clear pixels beside the edge have its color, not black
+    for (int x = 0; x < 64; ++x)
+        if (back.pixelColor(x, 64).alpha() == 0 && back.pixelColor(x + 1, 64).alpha() > 0) CHECK(qAbs(back.pixelColor(x, 64).green() - back.pixelColor(x + 2, 64).green()) < 30);
+
+    // Any size and shape: whole, in the middle, clear around it
+    const QImage wide = fitted_icon(drawn(300, 100), {128, 128});
+    CHECK(wide.size() == QSize(128, 128) && wide.pixelColor(64, 64).alpha() == 255 && wide.pixelColor(64, 30).alpha() == 0 && wide.pixelColor(64, 98).alpha() == 0);
+    CHECK(fitted_icon(drawn(9, 9), {64, 64}).pixelColor(32, 32).alpha() == 255 && fitted_icon(drawn(1, 999), {64, 64}).size() == QSize(64, 64));
+    QImage white(301, 200, QImage::Format_RGB32);
+    white.fill(Qt::white);
+    CHECK(fitted_icon(white, {128, 128}).pixelColor(64, 64) == QColor(Qt::white) && fitted_icon(white, {128, 128}).pixelColor(64, 5).alpha() == 0);
+
+    // Textures: like the one they replace
+    auto format = [](const char* four) {
+        return lu::assets::DdsPixelFormat{32, lu::assets::DDPF_FOURCC, static_cast<uint32_t>(four[0] | four[1] << 8 | four[2] << 16 | four[3] << 24), 0, 0, 0, 0, 0};
+    };
+    auto made = [](int width, int height, const lu::assets::DdsPixelFormat& f, bool levels) {
+        lu::assets::DdsImage blank{static_cast<uint32_t>(width), static_cast<uint32_t>(height), std::vector<uint8_t>(static_cast<size_t>(width * height) * 4, 90)};
+        const auto all = levels ? dds_levels(blank) : std::vector{blank};
+        const auto bytes = dds_encode(all, f);
+        return QByteArray(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size()));
+    };
+    const lu::assets::DdsPixelFormat plain24{32, lu::assets::DDPF_RGB, 0, 24, 0xff0000, 0xff00, 0xff, 0}, plain16{32, lu::assets::DDPF_RGB, 0, 16, 0xf800, 0x7e0, 0x1f, 0},
+        plain32{32, lu::assets::DDPF_RGB | lu::assets::DDPF_ALPHAPIXELS, 0, 32, 0xff0000, 0xff00, 0xff, 0xff000000};
+    const QImage opaque = solid(round);
+    for (const auto& [f, name, soft, color] : {std::tuple{format("DXT1"), "DXT1", false, 28.0}, {format("DXT3"), "DXT3", true, 28.0}, {format("DXT5"), "DXT5", true, 28.0},
+                                               {plain32, "32 bit", true, 90.0}, {plain24, "24 bit", false, 90.0}, {plain16, "16 bit", false, 30.0}})
+        for (const bool levels : {false, true}) {
+            const QByteArray old = made(64, 32, f, levels), now = texture_dds(opaque, old);
+            const DdsAbout a = about_dds(now), was = about_dds(old);
+            CHECK(a.format == name && a.size == QSize(64, 32) && a.levels == (levels ? 7 : 1) && a.levels == was.levels && now.size() == old.size() && now.left(128) == old.left(128));
+            CHECK(texture_dds(opaque, old, {}, {}, old) == old);  // a DDS of the right kind goes in as it is
+            CHECK(texture_dds(opaque, old, {}, {}, icon) == now);  // another one does not
+            const QImage image = decode_dds(texture_dds(round, old, {128, 128}));
+            CHECK(image.size() == QSize(128, 128) && likeness(round, image, false) > (std::string(name) == "DXT1" ? 0 : color));
+            CHECK(!soft || likeness(round, image, true) > 35);
+            CHECK(about_dds(texture_dds(round, old, {}, "DXT5")).format == "DXT5");
+        }
+    // DXT1: clear or solid
+    const QImage hard = decode_dds(texture_dds(round, made(128, 128, format("DXT1"), false)));
+    CHECK(!has_soft_alpha(hard) && hard.pixelColor(0, 0).alpha() == 0 && hard.pixelColor(64, 64).alpha() == 255 && has_soft_alpha(round));
+    // One color stays that color
+    QImage one(16, 16, QImage::Format_RGBA8888);
+    for (const QColor c : {QColor(0, 0, 0), QColor(255, 255, 255), QColor(200, 30, 77), QColor(1, 128, 254)}) {
+        one.fill(c);
+        for (const char* f : {"DXT1", "DXT5"}) {
+            const QColor d = decode_dds(texture_dds(one, made(16, 16, format(f), true))).pixelColor(5, 5);
+            CHECK(qAbs(d.red() - c.red()) < 5 && qAbs(d.green() - c.green()) < 4 && qAbs(d.blue() - c.blue()) < 5 && d.alpha() == 255);
+        }
+    }
+    QByteArray cube = made(16, 16, format("DXT1"), false);
+    cube[113] = static_cast<char>(0xfe);  // six faces
+    CHECK(!about_dds(cube).plain && refused([&] { texture_dds(round, cube); }) && refused([&] { texture_dds(round, "BM"); }) && about_dds("DDS ").format.isEmpty());
+
+    // Only the colors: alpha as it was. And what is clear all over is written so that it can be seen
+    QImage clear = opaque;
+    for (int y = 0; y < clear.height(); ++y)
+        for (int x = 3; x < clear.width() * 4; x += 4) clear.scanLine(y)[x] = 0;
+    CHECK(for_saving(clear) == opaque && for_saving(round) == round && has_alpha(clear) && !has_alpha(opaque));
+    CHECK(with_alpha_of(opaque, clear) == clear && alpha_only(round).pixelColor(64, 64) == QColor(Qt::white));
+    // Clear parts that a drawing program left black
+    const QImage full = filled(round);
+    CHECK(needs_filling(round) && !needs_filling(full) && !needs_filling(clear) && !needs_filling(opaque));
+    CHECK(full.pixelColor(0, 64).alpha() == 0 && full.pixelColor(0, 64).green() > 60 && full.pixelColor(64, 64) == round.pixelColor(64, 64));
+
+    // Files
+    for (const char* kind : {"PNG", "BMP", "JPG"}) {
+        const QString path = dir.filePath(QString("p.") + kind);
+        CHECK((kind == std::string("PNG") ? round : opaque).save(path, kind));
+        CHECK(likeness(kind == std::string("PNG") ? round : opaque, open_picture(path), false) > 25);
+    }
+    CHECK(open_picture(dir.filePath("p.PNG")) == round);
+    CHECK(open_picture(put("p.dds", icon)) == back);
+    // TGA, 2 x 2, blue green / red clear: from the bottom, from the top, packed, with a palette
+    auto tga = [](std::initializer_list<int> head, const QByteArray& body) {
+        QByteArray out;
+        for (int h : head) out += static_cast<char>(h);
+        return out + body;
+    };
+    const QByteArray b("\xff\0\0\xff", 4), g("\0\xff\0\xff", 4), r("\0\0\xff\xff", 4), none("\x05\x06\x07\0", 4);
+    for (const QByteArray& file : {tga({0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 8}, r + none + b + g), tga({0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 0x28}, b + g + r + none),
+                                   tga({0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 0x28}, QByteArray("\x80", 1) + b + QByteArray("\x02", 1) + g + r + none),
+                                   tga({0, 1, 1, 0, 0, 4, 0, 32, 0, 0, 0, 0, 2, 0, 2, 0, 8, 0x28}, b + g + r + none + QByteArray("\0\1\2\3", 4))}) {
+        const QImage t = open_picture(put("p.tga", file));
+        CHECK(t.size() == QSize(2, 2) && t.pixelColor(0, 0) == QColor(Qt::blue) && t.pixelColor(1, 0) == QColor(0, 255, 0) && t.pixelColor(0, 1) == QColor(Qt::red) && t.pixelColor(1, 1).alpha() == 0);
+        for (qsizetype n = 0; n < file.size(); ++n) CHECK(refused([&] { open_picture(put("bad.tga", file.left(n))); }));
+    }
+    const QImage run = open_picture(put("p.tga", tga({0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 200, 0, 1, 0, 24, 0x20}, QByteArray("\xff\1\2\3\xc7\4\5\6", 8))));
+    CHECK(run.pixelColor(127, 0) == QColor(3, 2, 1) && run.pixelColor(128, 0) == QColor(6, 5, 4) && run.pixelColor(199, 0) == QColor(6, 5, 4));
+    CHECK(refused([&] { open_picture(put("p.txt", "hello")); }) && refused([&] { open_picture(dir.filePath("none.png")); }));
+}
+
+// In a small client of its own, never in the one that `res` is
+static void test_new_pictures(const char* path, const char* res) {
+    QTemporaryDir dir;
+    const std::string copy = dir.filePath("p.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
+    CHECK(QFile::copy(path, QString::fromStdString(copy)));
+    QFile::setPermissions(QString::fromStdString(copy), QFile::ReadOwner | QFile::WriteOwner);
+    const QString own = dir.filePath("res");
+    CHECK(QDir().mkpath(own + "/mesh/env") && QDir().mkpath(own + "/textures/ui"));
+    // Folders that get empty are removed, and without textures/ this would be no client any more
+    for (const char* name : {"/mesh/a.txt", "/textures/a.txt"}) CHECK(QFile(own + name).open(QIODevice::WriteOnly));
+    QCoreApplication::setOrganizationName("tests");
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, dir.path());
+    remember_res_folder(own);
+    if (res_folder(copy) != QDir(own).canonicalPath()) {
+        CHECK(false);
+        return;
+    }
+    DbManager db;
+    db.open(copy);
+    db.copy_to(original);
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    QString failed;
+    QObject::connect(&editor, &Editor::failed, [&](const QString& m) { failed = m; });
+    Names names(db);
+    auto get = [](const QString& file) {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("(none)");
+    };
+
+    // The columns that name icons really do: nearly every number is one of Icons
+    int columns = 0;
+    for (const Relation& r : relations()) {
+        if (!names_icon(r.table, r.column) || !db.has_table(r.table)) continue;
+        ++columns;
+        const std::string t = r.table, c = r.column;
+        const double all = db.first("SELECT COUNT(DISTINCT " + c + ") FROM " + t + " WHERE " + c + ">0;").toDouble();
+        const double known = db.first("SELECT COUNT(DISTINCT " + c + ") FROM " + t + " WHERE " + c + " IN (SELECT IconID FROM Icons);").toDouble();
+        CHECK(all > 0 && known >= all * 0.8);
+    }
+    CHECK(columns == 12 && !names_icon("mapIcon", "iconState") && !names_icon("Objects", "id"));
+
+    // The jetpack gets another icon
+    const int64_t look = db.first("SELECT r.rowid FROM ComponentsRegistry c JOIN RenderComponent r ON r.id=c.component_id WHERE c.id=1727 AND c.component_type=2;").toLongLong();
+    CHECK(look > 0 && icon_file(db, "RenderComponent", look, "IconID").isEmpty());  // not in this small client
+    const QImage round = drawn(200, 100);
+    CHECK(round.save(dir.filePath("My jet-pack (new).png")));
+    PictureDialog dialog(db, "RenderComponent", look, "IconID");
+    CHECK(dialog.dds().isEmpty() && !dialog.open(dir.filePath("none.png")) && dialog.open(dir.filePath("My jet-pack (new).png")));
+    CHECK(dialog.name() == "My_jet-pack_new" && about_dds(dialog.dds()).size == QSize(128, 128));
+    dialog.set_size({64, 64});
+    CHECK(about_dds(dialog.dds()).size == QSize(64, 64));
+    qlonglong id = 0;
+    const qlonglong last = db.first("SELECT MAX(IconID) FROM Icons;").toLongLong();
+    CHECK(editor.run("New picture", [&](Batch& b) { id = new_icon(b, "RenderComponent", look, "IconID", dialog.name(), dialog.dds()); }) && undo.count() == 1);
+    const QString file = own + "/textures/ui/mods/My_jet-pack_new.dds", stored = "..\\..\\textures\\ui\\mods\\My_jet-pack_new.dds";
+    CHECK(id == last + 1 && get(file) == dialog.dds() && get(icon_file(db, "RenderComponent", look, "IconID")) == dialog.dds());
+    CHECK(db.first("SELECT IconPath FROM Icons WHERE IconID=?;", {id}).toString() == stored);
+    CHECK(db.first("SELECT icon_asset FROM RenderComponent WHERE rowid=?;", {static_cast<qlonglong>(look)}).toString() == stored);
+    CHECK(db.first("SELECT IconID FROM RenderComponent WHERE rowid=?;", {static_cast<qlonglong>(look)}).toLongLong() == id);
+    CHECK(free_icon_name(own, "my_jet-pack_NEW") == "my_jet-pack_NEW_2" && free_icon_name(own, "../../con") == "con_2" && free_icon_name(own, "...") == "icon");
+    // Nothing is done by half
+    const int rows = db.first("SELECT COUNT(*) FROM Icons;").toInt();
+    for (const char* name : {"", "a b", "../x", "My_jet-pack_new"})
+        CHECK(!editor.run("x", [&](Batch& b) { new_icon(b, "RenderComponent", look, "IconID", name, dialog.dds()); }));
+    CHECK(!editor.run("x", [&](Batch& b) { new_icon(b, "Icons", 1, "IconID", "y", dialog.dds()); }));
+    CHECK(!editor.run("x", [&](Batch& b) { new_icon(b, "RenderComponent", -5, "IconID", "z", dialog.dds()); }) && !failed.isEmpty());
+    CHECK(db.first("SELECT COUNT(*) FROM Icons;").toInt() == rows && get(own + "/textures/ui/mods/z.dds") == "(none)" && undo.count() == 1);
+    {   // The form shows it
+        FormPanel form(editor, names);
+        form.show_record("Objects", 1727);
+        const auto labels = form.findChildren<QLabel*>();
+        CHECK(std::any_of(labels.begin(), labels.end(), [](const QLabel* l) { return !l->pixmap().isNull(); }));
+        const auto buttons = form.findChildren<QPushButton*>();
+        CHECK(std::count_if(buttons.begin(), buttons.end(), [](const QPushButton* b) { return b->text() == "New picture…"; }) == 1);
+        form.show_record("Missions", 1732);
+    }
+    undo.undo();
+    CHECK(get(file) == "(none)" && !QDir(own + "/textures/ui/mods").exists() && compare(db, original).empty());
+    undo.redo();
+    CHECK(get(file) == dialog.dds() && !icon_file(db, "RenderComponent", look, "IconID").isEmpty());
+    undo.undo();
+    if (!res) return;
+
+    // The texture of two signs
+    const QString client = QString::fromUtf8(res), texture = "256x256_faction_logo_paradox_sign.dds";
+    for (const char* name : {"env_nim_ns_paradox-sign.nif", "env_nim_paradox_faction_station_sign.nif", "env_nim_ns_venture-sign.nif", "256x256_faction_logo_paradox_sign.dds"})
+        CHECK(QFile::copy(client_file(client, QString("mesh/env/") + name), own + "/mesh/env/" + name));
+    const QString sign = own + "/mesh/env/env_nim_ns_paradox-sign.nif", place = own + "/mesh/env/" + texture;
+    const auto list = textures_of(sign);
+    CHECK(list.size() == 1 && list[0].name.compare(texture, Qt::CaseInsensitive) == 0 && list[0].picture.size() == QSize(256, 256) && list[0].about.levels == 9 && list[0].about.format == "DXT5");
+    CHECK(textures_of(own + "/mesh/env/env_nim_ns_venture-sign.nif").at(0).file.isEmpty() && textures_of(place).empty());
+    const QByteArray was = get(place);
+    QElapsedTimer clock;
+    clock.start();
+    PictureDialog replace(list.at(0));
+    CHECK(replace.open(dir.filePath("My jet-pack (new).png")) && replace.message().contains("stretched"));
+    const QByteArray now = replace.dds();
+    std::printf("  picture of 256 x 256 with its levels in %lld ms\n", clock.elapsed());
+    CHECK(now.size() == was.size() && now.left(28) == was.left(28) && now != was && about_dds(now).levels == 9);
+    replace.set_format("DXT1");
+    CHECK(about_dds(replace.dds()).format == "DXT1" && replace.message().contains("DXT5"));
+    CHECK(models_with(own, list.at(0).file) == QStringList({"mesh/env/env_nim_ns_paradox-sign.nif", "mesh/env/env_nim_paradox_faction_station_sign.nif"}));
+    CHECK(models_with(own, list.at(0).file, [](int done, int) { return done < 1; }).size() <= 1);
+
+    // In the preview, which shows the new one
+    editor.set("RenderComponent", look, "render_asset", "mesh\\\\env\\\\env_nim_ns_paradox-sign.nif");
+    PreviewView preview(db);
+    preview.add_textures(editor);
+    preview.show_object(1727);
+    CHECK(preview.textures()->textures().size() == 1 && preview.textures()->message().contains("256 × 256, DXT5, 9 mip levels"));
+    preview.textures()->look_for_others();
+    CHECK(preview.textures()->message().contains("1 other model has"));
+    CHECK(editor.run("Replace", [&](Batch& b) { replace_texture(b, list.at(0).file, now); }) && get(place) == now);
+    preview.files_changed();
+    preview.show_object(1727);
+    CHECK(preview.textures()->textures().at(0).picture == decode_dds(now));
+    undo.undo();
+    CHECK(get(place) == was);
+    CHECK(!editor.run("x", [&](Batch& b) { replace_texture(b, dir.filePath("p.sqlite"), now); }));
+    undo.undo();
+    CHECK(compare(db, original).empty());
+
+    // The game's own icons stay as they look when they are made again
+    int tried = 0;
+    double worst = 100;
+    std::vector<QString> paths;
+    db.query("SELECT IconPath FROM Icons WHERE IconID<4000 ORDER BY IconID;", [&](sqlite3_stmt* s) { paths.push_back(db.text(s, 0)); });
+    for (size_t i = 0; i < paths.size(); i += 131) {
+        const QByteArray dds = get(client_file(client, paths[i]));
+        const QImage picture = decode_dds(dds);
+        if (picture.isNull() || picture.width() > 256) continue;
+        ++tried;
+        const QImage again = decode_dds(icon_dds(picture, picture.size()));
+        worst = std::min({worst, likeness(picture, again, false), likeness(picture, again, true)});
+    }
+    std::printf("  pictures: %d icons of the client made again, the worst at %.1f dB\n", tried, worst);
+    CHECK(tried > 10 && worst > 30);
+}
+
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     test_table_edits();
@@ -2447,6 +2734,7 @@ int main(int argc, char** argv) {
     test_outline();
     test_bulk();
     test_client_files();
+    test_pictures();
     if (argc > 1) {
         test_real(argv[1]);
         test_loot(argv[1]);
@@ -2466,6 +2754,7 @@ int main(int argc, char** argv) {
         test_all_new_numbers(argv[1]);
         test_lists(argv[1]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
+        test_new_pictures(argv[1], argc > 2 ? argv[2] : nullptr);
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures != 0;

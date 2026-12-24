@@ -1,5 +1,6 @@
 #include "preview_view.h"
 #include "core/client_files.h"
+#include "textures_view.h"
 
 #include "nif_gl_widget.h"
 
@@ -40,6 +41,11 @@ PreviewView::PreviewView(DbManager& db, QWidget* parent) : QWidget(parent), db_(
     layout_->setContentsMargins(0, 0, 0, 0);
     layout_->addLayout(top);
     layout_->addStretch(1);
+}
+
+void PreviewView::add_textures(Editor& editor) {
+    textures_ = new TexturesView(editor);
+    layout_->addWidget(textures_);
 }
 
 void PreviewView::choose_folder() {
@@ -104,7 +110,8 @@ void PreviewView::show_minifig(const MinifigLook& look) {
 
 void PreviewView::show_model(const QString& file, const MinifigLook* look) {
     const bool same = !file.isEmpty() && file == file_ && !model_.isEmpty();
-    if (same && painted_ == std::pair(shader_, color_) && (look ? look_ == *look : !look_)) return;  // after an edit elsewhere: keep the view as it is
+    if (same && !stale_ && painted_ == std::pair(shader_, color_) && (look ? look_ == *look : !look_)) return;  // after an edit elsewhere: keep the view as it is
+    stale_ = false;
     file_ = file;
     look_ = look ? std::optional(*look) : std::nullopt;
     playing_->setChecked(false);
@@ -145,6 +152,7 @@ void PreviewView::show_model(const QString& file, const MinifigLook* look) {
         message_->setText(message_->text() + "\nNot shown: " + QString::fromUtf8(e.what()));
     }
     if (gl_) gl_->setVisible(!model_.isEmpty());
+    if (textures_) textures_->show_model(model_);
 
     std::stable_sort(list_.begin(), list_.end(), [](const auto& a, const auto& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
     const auto* own = model_.isEmpty() ? nullptr : gl_->animation();
