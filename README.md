@@ -14,6 +14,8 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
 3. For models, icons and zones, the client's files must be unpacked (*File > Unpack a client*); choose its `res` folder in the *Preview* tab of any object
 4. *File > Export as cdclient.fdb* writes the file for the game
 
+New to this? [Your first mod](docs/first-mod.md) goes through all of it once, from a hat to a package for others.
+
 ## Features
 
 - **Objects & Missions** — One object, mission, skill, activity, zone, item set, buff, effect or precondition at a time, with its rows from the tables that describe it. Objects show their components: add or remove one, give an object its own copy of a shared one, or duplicate the whole object
