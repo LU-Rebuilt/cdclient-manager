@@ -1,5 +1,9 @@
 #include "editor.h"
+#include "client_files.h"
+#include "client_mods.h"
 
+#include <QFile>
+#include <QFileInfo>
 #include <QUndoCommand>
 #include <algorithm>
 
@@ -32,6 +36,26 @@ static void write(DbManager& db, const Change& c) {
     values.push_back(id(c.rowid));
     if (db.run(sql + " WHERE rowid = ?;", values) != 1)
         throw DbError("The row is no longer in " + c.table + ". Load the table again.");
+}
+
+static ClientMods client_of(DbManager& db) {
+    const QString res = res_folder(db.path());
+    if (res.isEmpty()) throw DbError("The client's res folder is not known: choose it in the Preview tab of any object.");
+    return ClientMods(QFileInfo(res).absolutePath());
+}
+
+static void write_file(DbManager& db, const std::string& path, const QVariant& own) {
+    client_of(db).set_own(QString::fromStdString(path), own.isValid() ? std::optional(own.toByteArray()) : std::nullopt);
+}
+
+void Batch::put_file(const QString& path, const QByteArray& bytes) {
+    ClientMods client = client_of(db);
+    auto value = [](const std::optional<QByteArray>& b) { return b ? QVariant(*b) : QVariant(); };
+    const auto before = client.own(path);
+    const QByteArray after = client.own_version(path, bytes);
+    if (before && *before == after) return;
+    client.set_own(path, after);
+    changes.push_back({Change::Kind::File, path.toStdString(), 0, {{"file", value(before)}}, {{"file", after}}});
 }
 
 void Batch::set(const std::string& table, int64_t rowid, const std::string& column, const QVariant& value) {
@@ -129,7 +153,7 @@ private:
 Editor::Editor(DbManager& db, QUndoStack* undo_stack, QObject* parent)
     : QObject(parent), db_(db), undo_stack_(undo_stack) {}
 
-void Editor::together(const std::function<void()>& work) {
+void Editor::together(const std::function<void()>& work, const std::vector<Change>& done) {
     const std::string text = locale_ && locale_->is_loaded() ? locale_->content() : std::string();
     db_.begin();
     try {
@@ -139,11 +163,15 @@ void Editor::together(const std::function<void()>& work) {
     } catch (...) {
         if (!sqlite3_get_autocommit(db_.handle())) db_.rollback();
         if (!text.empty() && locale_->content() != text) locale_->restore(text);
+        for (auto c = done.rbegin(); c != done.rend(); ++c)
+            if (c->kind == Change::Kind::File)
+                try { write_file(db_, c->table, c->before.front().second); } catch (const DbError&) {}  // the first error says more
         throw;
     }
 }
 
 void Editor::write(const Change& c) {
+    if (c.kind == Change::Kind::File) return write_file(db_, c.table, c.after.front().second);
     if (c.kind != Change::Kind::Text) return resource_manager::write(db_, c);
     if (!locale_) throw DbError("No locale.xml is loaded.");
     const auto& [language, text] = c.after.front();
@@ -160,14 +188,20 @@ void Editor::replay(const std::vector<Change>& changes, bool forward) {
             else if (c.kind == Change::Kind::Delete) c.kind = Change::Kind::Insert;
         }
     }
-    together([&] { for (const Change& c : todo) write(c); });
+    std::vector<Change> done;
+    together([&] {
+        for (const Change& c : todo) {
+            write(c);
+            if (c.kind == Change::Kind::File) done.push_back(c);
+        }
+    }, done);
     emit changed(todo);
 }
 
 bool Editor::run(const QString& text, const std::function<void(Batch&)>& step) {
     Batch batch(db_, locale_);
     try {
-        together([&] { step(batch); });
+        together([&] { step(batch); }, batch.changes);
     } catch (const DbError& e) {
         emit failed(QString::fromUtf8(e.what()));
         return false;

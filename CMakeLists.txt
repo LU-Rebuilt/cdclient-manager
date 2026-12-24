@@ -101,6 +101,7 @@ add_executable(resource_manager
     src/panels/bulk_dialog.cpp                  src/panels/bulk_dialog.h
     src/core/mission_graph.cpp                  src/core/mission_graph.h
     src/core/zone_files.cpp                     src/core/zone_files.h
+    src/core/zone_edit.cpp                      src/core/zone_edit.h
     src/panels/animations_view.cpp              src/panels/animations_view.h
     src/core/merge.cpp                          src/core/merge.h
     src/core/numbers.cpp                        src/core/numbers.h
@@ -218,6 +219,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/panels/bulk_dialog.cpp                  src/panels/bulk_dialog.h
         src/core/mission_graph.cpp
         src/core/zone_files.cpp
+        src/core/zone_edit.cpp
         src/panels/animations_view.cpp              src/panels/animations_view.h
         src/core/merge.cpp
         src/core/numbers.cpp

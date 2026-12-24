@@ -1,6 +1,7 @@
 #include "client_mods.h"
 #include "db_manager.h"
 #include "zip_file.h"
+#include "zone_edit.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -57,6 +58,8 @@ void remove_file(const QString& path) {
     QFile::setPermissions(path, QFile::permissions(path) | QFile::WriteOwner | QFile::WriteUser);
     if (!QFile::remove(path)) throw DbError("Could not remove " + path.toStdString() + ". Is the game or another program using it?");
 }
+
+bool is_scene(const QString& path) { return path.endsWith(".lvl", Qt::CaseInsensitive); }
 
 // Folders that are empty now, up to `top`.
 void remove_empty(QString folder, const QString& top) {
@@ -127,9 +130,134 @@ const ClientMods::Mod* ClientMods::owner(const QString& path, const QString& wit
     return nullptr;
 }
 
+QByteArray ClientMods::composed(const QString& path, const QString& without) const {
+    std::vector<QByteArray> each;
+    for (const Mod& m : mods_)
+        if (m.id != without)
+            for (auto f = m.files.begin(); f != m.files.end(); ++f)
+                if (f.key().compare(path, Qt::CaseInsensitive) == 0) {
+                    if (!is_scene(path)) each.clear();
+                    each.push_back(content(stored(m.id, f.key())));
+                }
+    if (each.empty()) throw DbError("No mod has " + path.toStdString() + ".");
+    if (each.size() == 1) return each.back();
+    const QByteArray base = before_.value(path.toLower()).there ? content(original(path)) : each.front();
+    QByteArray out = each.front();
+    for (size_t i = 1; i < each.size(); ++i) out = join_scenes(base, each[i], out);
+    return out;
+}
+
+QString ClientMods::installed_hash(const QString& path) const {
+    if (const auto it = now_.find(path.toLower()); it != now_.end()) return *it;
+    if (const Mod* m = owner(path))
+        for (auto f = m->files.begin(); f != m->files.end(); ++f)
+            if (f.key().compare(path, Qt::CaseInsensitive) == 0) return f.value();
+    return {};
+}
+
+void ClientMods::write_now(const QString& path) {
+    const QString at = inside(path), key = path.toLower();
+    if (owner(path)) {
+        const QByteArray bytes = composed(path);
+        if (is_scene(path)) now_[key] = hash_of(bytes);
+        write(at, bytes);
+        return;
+    }
+    now_.remove(key);
+    if (const Before b = before_.value(key); b.there) {
+        write(client_ + "/" + b.actual, content(original(key)));
+    } else {
+        remove_file(at);
+        remove_empty(QFileInfo(at).absolutePath(), client_ + "/res");
+    }
+}
+
+void ClientMods::back_up(const QString& path) {
+    const QString key = path.toLower();
+    if (before_.contains(key)) return;
+    const QString at = inside(path);
+    Before b;
+    if (QFileInfo(at).isFile()) {
+        const QByteArray own = content(at);
+        write(original(key), own);
+        if (hash_of_file(original(key)) != hash_of(own)) throw DbError("The backup of " + at.toStdString() + " is not the same as the file.");
+        b = {true, at.mid(client_.size() + 1)};
+    }
+    before_[key] = b;
+}
+
+QString ClientMods::place_of(const QString& file) const {
+    const QString place = QDir(client_).relativeFilePath(QFileInfo(file).absoluteFilePath());
+    QString why;
+    const QString allowed = allowed_file(place, &why);
+    if (allowed.isEmpty()) throw DbError(why.toStdString());
+    return allowed;
+}
+
+std::optional<QByteArray> ClientMods::own(const QString& path) const {
+    for (const Mod& m : mods_)
+        if (m.id == kOwn)
+            for (auto f = m.files.begin(); f != m.files.end(); ++f)
+                if (f.key().compare(path, Qt::CaseInsensitive) == 0) return content(stored(kOwn, f.key()));
+    return {};
+}
+
+QByteArray ClientMods::own_version(const QString& path, const QByteArray& wanted) const {
+    const Mod* below = owner(path, kOwn);
+    if (!below || !is_scene(path)) return wanted;
+    const QByteArray rest = composed(path, kOwn);
+    return join_scenes(rest, wanted, before_.value(path.toLower()).there ? content(original(path)) : rest);
+}
+
+void ClientMods::set_own(const QString& name, const std::optional<QByteArray>& bytes) {
+    QString why;
+    const QString path = allowed_file(name, &why);
+    if (path.isEmpty()) throw DbError(why.toStdString());
+    auto mine = std::find_if(mods_.begin(), mods_.end(), [](const Mod& m) { return m.id == kOwn; });
+    QString spelled = path;
+    if (mine != mods_.end())
+        for (auto f = mine->files.begin(); f != mine->files.end(); ++f) if (f.key().compare(path, Qt::CaseInsensitive) == 0) spelled = f.key();
+    const auto mods_before = mods_;
+    const auto before_before = before_;
+    const auto now_before = now_;
+    const std::optional<QByteArray> was = own(path);
+    try {
+        if (bytes) {
+            back_up(path);
+            write(stored(kOwn, spelled), *bytes);
+            if (mine == mods_.end()) mine = mods_.insert(mods_.end(), {kOwn, kOwnName, "", "", {}});
+            mine->files[spelled] = hash_of(*bytes);
+            if (is_scene(path)) now_[path.toLower()] = hash_of(composed(path));
+            save();
+            write_now(path);
+        } else if (mine != mods_.end() && mine->files.remove(spelled)) {
+            if (mine->files.isEmpty()) mods_.erase(mine);
+            write_now(path);
+            if (!owner(path)) before_.remove(path.toLower());
+            save();
+            if (!owner(path)) {
+                QFile::remove(original(path));
+                remove_empty(QFileInfo(original(path)).absolutePath(), client_ + "/client_mods");
+            }
+            QFile::remove(stored(kOwn, spelled));
+            remove_empty(QFileInfo(stored(kOwn, spelled)).absolutePath(), client_ + "/client_mods");
+        }
+    } catch (const DbError&) {
+        mods_ = mods_before;
+        before_ = before_before;
+        now_ = now_before;
+        try {
+            if (was) write(stored(kOwn, spelled), *was);
+            save();
+        } catch (const DbError&) {}  // the first error says more
+        throw;
+    }
+}
+
 void ClientMods::load() {
     mods_.clear();
     before_.clear();
+    now_.clear();
     const QString path = client_ + "/client_mods/state.json";
     if (!QFileInfo::exists(path)) return;
     const QJsonObject root = QJsonDocument::fromJson(content(path)).object();
@@ -147,6 +275,8 @@ void ClientMods::load() {
     }
     const QJsonObject before = root["before"].toObject();
     for (auto b = before.begin(); b != before.end(); ++b) before_[b.key()] = {!b.value().isNull(), b.value().toString()};
+    const QJsonObject now = root["now"].toObject();
+    for (auto n = now.begin(); n != now.end(); ++n) now_[n.key()] = n.value().toString();
 }
 
 void ClientMods::save() const {
@@ -158,7 +288,9 @@ void ClientMods::save() const {
     }
     QJsonObject before;
     for (auto b = before_.begin(); b != before_.end(); ++b) before[b.key()] = b->there ? QJsonValue(b->actual) : QJsonValue(QJsonValue::Null);
-    write(client_ + "/client_mods/state.json", QJsonDocument(QJsonObject{{"format", "client-mods"}, {"format_version", 1}, {"mods", mods}, {"before", before}}).toJson());
+    QJsonObject now;
+    for (auto n = now_.begin(); n != now_.end(); ++n) now[n.key()] = n.value();
+    write(client_ + "/client_mods/state.json", QJsonDocument(QJsonObject{{"format", "client-mods"}, {"format_version", 1}, {"mods", mods}, {"before", before}, {"now", now}}).toJson());
 }
 
 ClientMods::Plan ClientMods::plan(const ZipReader& zip, const QStringList& files) const {
@@ -168,6 +300,8 @@ ClientMods::Plan ClientMods::plan(const ZipReader& zip, const QStringList& files
         const Mod* m = owner(path);
         if (!QFileInfo::exists(at)) out.fresh << path;
         else if (hash_of_file(at) == hash_of(zip.read(name))) out.same << path;
+        else if (m && is_scene(path)) out.joined << path;
+        else if (m && m->id == kOwn) out.stays << path;
         else if (m) out.over.emplace_back(path, m->name);
         else out.replaces << path;
     }
@@ -192,29 +326,21 @@ void ClientMods::install(const Mod& about, const ZipReader& zip, const QStringLi
         mod.files[path] = hash_of(zip.read(name));
     }
     if (mod.files.isEmpty()) throw DbError("The package has no files.");
+    if (mod.name.compare(kOwnName, Qt::CaseInsensitive) == 0) mod.name += " (package)";
     const auto old = std::find_if(mods_.begin(), mods_.end(), [&](const Mod& m) { return m.name.compare(mod.name, Qt::CaseInsensitive) == 0; });
     const QString replaced = old == mods_.end() ? QString() : old->id;
 
     const auto mods_before = mods_;
     const auto before_before = before_;
+    const auto now_before = now_;
     try {
         for (const QString& name : names) write(stored(mod.id, allowed_file(name)), zip.read(name));
-        for (auto f = mod.files.begin(); f != mod.files.end(); ++f) {
-            const QString key = f.key().toLower();
-            if (before_.contains(key)) continue;
-            const QString at = inside(f.key());
-            Before b;
-            if (QFileInfo(at).isFile()) {
-                const QByteArray own = content(at);
-                write(original(key), own);
-                if (hash_of_file(original(key)) != hash_of(own)) throw DbError("The backup of " + at.toStdString() + " is not the same as the file.");
-                b = {true, at.mid(client_.size() + 1)};
-            }
-            before_[key] = b;
-        }
-        mods_.push_back(mod);
+        for (auto f = mod.files.begin(); f != mod.files.end(); ++f) back_up(f.key());
+        mods_.insert(std::find_if(mods_.begin(), mods_.end(), [](const Mod& m) { return m.id == kOwn; }), mod);
+        for (auto f = mod.files.begin(); f != mod.files.end(); ++f)
+            if (is_scene(f.key())) now_[f.key().toLower()] = hash_of(composed(f.key()));
         save();  // before the first change, so that even after a crash it can be taken out
-        for (auto f = mod.files.begin(); f != mod.files.end(); ++f) write(inside(f.key()), content(stored(mod.id, f.key())));
+        for (auto f = mod.files.begin(); f != mod.files.end(); ++f) write_now(f.key());
     } catch (const DbError&) {
         const std::string why = [] { try { throw; } catch (const DbError& e) { return std::string(e.what()); } }();
         if (mods_.size() > mods_before.size()) {
@@ -224,6 +350,7 @@ void ClientMods::install(const Mod& about, const ZipReader& zip, const QStringLi
             for (auto b = before_.begin(); b != before_.end(); ++b)
                 if (!before_before.contains(b.key())) QFile::remove(original(b.key()));
             before_ = before_before;
+            now_ = now_before;
         }
         throw DbError(why + "\nNothing was installed.");
     }
@@ -234,12 +361,13 @@ QStringList ClientMods::remove(QString id) {
     const auto it = std::find_if(mods_.begin(), mods_.end(), [&](const Mod& m) { return m.id == id; });
     if (it == mods_.end()) throw DbError("That mod is not installed.");
     const Mod mod = *it;
-    QStringList aside;
+    QStringList aside, changing;
     for (auto f = mod.files.begin(); f != mod.files.end(); ++f) {
         const Mod* now = owner(f.key());
-        if (!now || now->id != id) continue;  // another mod is on top, so nothing changes in the client
+        if (!now || (now->id != id && !is_scene(f.key()))) continue;  // another mod is on top, so nothing changes in the client
+        changing << f.key();
         const QString at = inside(f.key()), key = f.key().toLower();
-        if (const QString is = hash_of_file(at); !is.isEmpty() && is != f.value()) {
+        if (const QString is = hash_of_file(at); !is.isEmpty() && is != installed_hash(f.key())) {
             const Before b = before_.value(key);
             const bool untouched = b.there && is == hash_of_file(original(key));  // it never got there, or was put back by hand
             if (!untouched) {
@@ -247,17 +375,15 @@ QStringList ClientMods::remove(QString id) {
                 aside << f.key();
             }
         }
-        if (const Mod* below = owner(f.key(), id)) {
-            for (auto g = below->files.begin(); g != below->files.end(); ++g)
-                if (g.key().compare(f.key(), Qt::CaseInsensitive) == 0) write(at, content(stored(below->id, g.key())));
-        } else if (const Before b = before_.value(key); b.there) {
-            write(client_ + "/" + b.actual, content(original(key)));
-        } else {
-            remove_file(at);
-            remove_empty(QFileInfo(at).absolutePath(), client_ + "/res");
-        }
     }
+    const auto all = mods_;
     mods_.erase(std::find_if(mods_.begin(), mods_.end(), [&](const Mod& m) { return m.id == id; }));
+    try {
+        for (const QString& path : changing) write_now(path);
+    } catch (const DbError&) {
+        mods_ = all;  // it is still listed, and can be taken out again
+        throw;
+    }
     QStringList done;
     for (auto b = before_.begin(); b != before_.end(); ++b)
         if (!owner(b.key())) done << b.key();
@@ -276,7 +402,7 @@ QStringList ClientMods::altered() const {
     QStringList out;
     for (const Mod& m : mods_)
         for (auto f = m.files.begin(); f != m.files.end(); ++f)
-            if (owner(f.key())->id == m.id && hash_of_file(inside(f.key())) != f.value()) out << f.key();
+            if (owner(f.key())->id == m.id && hash_of_file(inside(f.key())) != installed_hash(f.key())) out << f.key();
     return out;
 }
 

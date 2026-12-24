@@ -16,8 +16,8 @@
 namespace resource_manager {
 
 struct Change {
-    enum class Kind { Update, Insert, Delete, Text } kind;
-    std::string table;        // Text: the phrase ID in locale.xml
+    enum class Kind { Update, Insert, Delete, Text, File } kind;
+    std::string table;        // Text: the phrase ID in locale.xml. File: "res/..."
     int64_t rowid;
     RowValues before, after;  // Update: the changed columns only. Text: the language; invalid = none
 };
@@ -34,6 +34,9 @@ public:
     void remove(const std::string& table, int64_t rowid);
     // The game's text. A null one takes it out.
     void set_text(const QString& phrase, const QString& language, const QString& text);
+    // A file of the unpacked client, "res/...", as it should be. The client's own stays in
+    // client_mods, and what is kept of the new one is what ClientMods calls the own version.
+    void put_file(const QString& path, const QByteArray& bytes);
     // Every text of one row, for another row, in all languages.
     void copy_texts(const std::string& table, qlonglong from, qlonglong to);
 
@@ -70,8 +73,8 @@ signals:
     void failed(const QString& message);
 
 private:
-    // All of it or nothing, in the database and in locale.xml.
-    void together(const std::function<void()>& work);
+    // All of it or nothing, in the database, in locale.xml and in files. done: what was made so far.
+    void together(const std::function<void()>& work, const std::vector<Change>& done);
     void write(const Change& change);
 
     DbManager& db_;

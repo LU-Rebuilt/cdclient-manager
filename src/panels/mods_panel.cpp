@@ -142,6 +142,8 @@ bool ModsPanel::install(const QString& path, bool ask) {
             if (!plan.fresh.isEmpty()) text << QString("New: %1").arg(plan.fresh.size());
             if (!plan.replaces.isEmpty()) text << QString("In place of files of the client: %1").arg(plan.replaces.size());
             if (!plan.same.isEmpty()) text << QString("There already, and the same: %1").arg(plan.same.size());
+            if (!plan.joined.isEmpty()) text << QString("Scenes of zones that are changed already, and get both changes: %1").arg(plan.joined.size());
+            if (!plan.stays.isEmpty()) text << QString("Changed by you in this program, which stays: %1").arg(plan.stays.mid(0, 6).join(", ") + (plan.stays.size() > 6 ? ", …" : ""));
             for (const auto& [file, mod] : plan.over) {
                 if (text.size() > 12) {
                     text << "…";
