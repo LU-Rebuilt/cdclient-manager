@@ -7,6 +7,7 @@
 #include "panels/merge_panel.h"
 #include "panels/mods_panel.h"
 #include "panels/review_panel.h"
+#include "panels/scripts_panel.h"
 #include "panels/levels_panel.h"
 #include "panels/lists_panel.h"
 #include "panels/table_view_panel.h"
@@ -34,6 +35,9 @@ public:
     // .sqlite the user names.
     void open_database(const std::string& path);
     static std::string backup_path(const std::string& path);
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
 
 private slots:
     void on_open_file();
@@ -70,6 +74,7 @@ private:
     SchemaDiagramPanel*  diagram_panel_;
     LootManagerPanel*    loot_panel_;
     SkillEditorPanel*    skill_panel_;
+    ScriptsPanel*        scripts_panel_;
 
     QDockWidget* undo_dock_;
     QUndoView*   undo_view_;

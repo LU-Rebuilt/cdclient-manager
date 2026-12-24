@@ -3,6 +3,7 @@
 #include "core/schema_patcher.h"
 #include "core/fdb_files.h"
 
+#include <QCloseEvent>
 #include <QMenuBar>
 #include <QStatusBar>
 #include <QDir>
@@ -37,6 +38,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     diagram_panel_ = new SchemaDiagramPanel(db_, this);
     loot_panel_    = new LootManagerPanel(*editor_, names_, this);
     skill_panel_   = new SkillEditorPanel(this);
+    scripts_panel_ = new ScriptsPanel(*editor_, names_, this);
 
     tabs_->addTab(record_panel_,  "Objects && Missions");
     tabs_->addTab(lists_panel_,   "Lists");
@@ -44,6 +46,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     tabs_->addTab(loot_panel_,    "Loot && Vendors");
     tabs_->addTab(levels_panel_,  "Levels");
     tabs_->addTab(skill_panel_,   "Skill Editor");
+    tabs_->addTab(scripts_panel_, "Scripts");
     tabs_->addTab(review_panel_,  "Changes && Checks");
     tabs_->addTab(merge_panel_,   "Merge");
     tabs_->addTab(mods_panel_,    "Mods");
@@ -67,6 +70,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(lists_panel_, &ListsPanel::open_record, this, open);
     connect(levels_panel_, &LevelsPanel::open_record, this, open);
     connect(loot_panel_, &LootManagerPanel::open_record, this, open);
+    connect(scripts_panel_, &ScriptsPanel::open_record, this, open);
+    connect(scripts_panel_, &ScriptsPanel::go_to_row, this, &MainWindow::go_to_row);
+    connect(scripts_panel_, &ScriptsPanel::status_message, this, &MainWindow::on_status_message);
+    connect(record_panel_, &RecordPanel::edit_script, this, [this](const QString& path) {
+        if (scripts_panel_->open_script(path)) tabs_->setCurrentWidget(scripts_panel_);
+    });
+    connect(record_panel_, &RecordPanel::new_script, this, [this](qlonglong object) {
+        tabs_->setCurrentWidget(scripts_panel_);
+        scripts_panel_->ask_new(object);
+    });
     connect(record_panel_, &RecordPanel::try_loot, this, [this](qlonglong object) {
         tabs_->setCurrentWidget(loot_panel_);
         loot_panel_->try_object(object);
@@ -158,7 +171,13 @@ void MainWindow::show_error(const QString& message) {
     QMessageBox::warning(this, "Not done", message);
 }
 
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (scripts_panel_->may_leave()) QMainWindow::closeEvent(event);
+    else event->ignore();
+}
+
 void MainWindow::open_database(const std::string& chosen) {
+    if (!scripts_panel_->may_leave()) return;
     std::string path = chosen;
     if (QString::fromStdString(path).endsWith(".fdb", Qt::CaseInsensitive)) {
         const QFileInfo fdb(QString::fromStdString(path));
@@ -219,6 +238,7 @@ void MainWindow::open_database(const std::string& chosen) {
     diagram_panel_->reload();
     loot_panel_->reload();
     skill_panel_->load_database(path);
+    scripts_panel_->reload();
 
     refresh_title();
     QSettings settings;

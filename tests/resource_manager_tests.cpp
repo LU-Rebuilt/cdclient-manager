@@ -30,6 +30,8 @@
 #include "panels/mods_panel.h"
 #include "panels/resolve_dialog.h"
 #include "panels/review_panel.h"
+#include "panels/scripts_panel.h"
+#include "scripts.h"
 #include "nif_gl_widget.h"
 #include "panels/table_view_panel.h"
 
@@ -1753,6 +1755,225 @@ static void test_client_files() {
     CHECK(read_dds(at.filePath("Res/textures/ui/b.dds")).isNull());
 }
 
+static void test_lua() {
+    auto line = [](const char* text) { const auto code = read_lua(text); return code.error ? code.error->line : 0; };
+    // As luac 5.1 says
+    CHECK(line("") == 0 && line("#!/usr/bin/lua\nx = 1") == 0 && line("local a <const> = 1") == 1 && line("goto x") == 1);
+    CHECK(line("a.b['c'].d, e = f{1; 2, x = 3, [4] = 5}, -2 ^ 3 .. 'x' f'x':g[[y]]") == 0);
+    CHECK(line("for i = 1, 2 do if i then break end end\nrepeat local x = 1 until x\nreturn") == 0);
+    CHECK(line("function a.b:c(...) return ... end\nfunction f() return ... end") == 2);
+    CHECK(line("f\n(1)") == 2 && line("f(\n1)") == 0 && line("break") == 1 && line("while x do return end x = 1") == 0 && line("while x do return x = 1 end") == 1);
+    CHECK(line("--[[ a\nb ]] x = 1\n--[==[ ]] \n]==]\nx = = 2") == 5 && line("x = [[a\nb") == 2 && line("x = 'a\nb'") == 1 && line("x = 'a\\\nb' y = = 1") == 2);
+    CHECK(line("x = 0x1F + 1e-3 + .5 + 3.") == 0 && line("x = 1x") == 1 && line("x = 1..2") == 1 && line("x = '\\300'") == 1 && line("x = [[ [[ ]]") == 1);
+    CHECK(line("if x then\ny = 1\n") == 3 && line("f() = 1") == 1 && line("x") == 1 && line("(x).y = 1") == 0 && line("(x) = 1") == 1 && line("a.b:c = 1") == 1);
+    CHECK(line(QByteArray("x = " + QByteArray("(").repeated(5000)).constData()) == 1);  // no crash
+    CHECK(read_lua("if x then\ny = 1\n").error->text.contains("'if' of line 1"));
+
+    const auto code = read_lua("require('a/b')\nTOP = 1\nfunction onUse(self, msg)\n  local t = msg.user:GetPosition{ id = 1, how = { no = 2 } }.pos\n  t = msg.user t.msg = 1\n  count = 2\nend\n"
+                               "local function own() other = count end\nGAMEOBJ:GetTimer():AddTimerWithCancel(1, 'x', self)");
+    CHECK(!code.error && code.requires_.size() == 1 && code.requires_[0].name == "a/b");
+    CHECK(code.functions.size() == 2 && code.functions[0].global && code.functions[0].last == 7 && !code.functions[1].global);
+    CHECK(code.fields.size() == 2 && code.fields[0].handler == "onUse" && code.fields[0].name == "user" && code.fields[1].line == 5);
+    CHECK(code.calls.size() == 3 && code.calls[0].owner == "user" && code.calls[0].arguments == QStringList({"id", "how"}) && code.calls[0].results == QStringList("pos"));
+    CHECK(code.calls[2].owner == "GetTimer()" && code.calls[2].name == "AddTimerWithCancel");
+    int set = 0;
+    for (const auto& g : code.globals) set += g.set;
+    CHECK(set == 4);  // TOP, onUse, count, other
+
+    // Bytes stay
+    for (const char* bytes : {"", "\n", "a", "a\r\nb\nc\rd\r\r\n", "x = '\x80\x81\xA0\xFF'\n", "\xEF\xBB\xBFx = '\xC3\xBC'\r\n", "a\n\rb"}) {
+        const ScriptText text{QByteArray(bytes)};
+        CHECK(text.with(text.text()) == bytes);
+        CHECK(text.with(text.text() + "x") == QByteArray(bytes) + "x");
+    }
+    const ScriptText mixed("one\r\ntwo\nthree\r\nfour\r\nfive");
+    CHECK(mixed.text() == "one\ntwo\nthree\nfour\nfive");
+    CHECK(mixed.with("one\ntwo\nnew\nthree\nfour\nfive") == "one\r\ntwo\nnew\r\nthree\r\nfour\r\nfive");
+    CHECK(mixed.with("one\ntwo!\nfour\nfive\nsix") == "one\r\ntwo!\nfour\r\nfive\r\nsix");
+    CHECK(mixed.with("two\nthree") == "two\nthree");
+    CHECK(ScriptText("x\n").with(QString::fromUtf8("x \xE2\x82\xAC\n")) == "x \x80\n");
+    try {
+        ScriptText("x\n").with(QString::fromUtf8("x\n\xE4\xBD\xA0"));
+        CHECK(false);
+    } catch (const DbError& e) { CHECK(QString(e.what()).contains("line 2")); }
+    CHECK(script_key("Scripts\\AI\\\\X.LUA ") == "scripts/ai/x.lua" && script_key("..\\..\\res\\scripts\\a.lua") == "scripts/a.lua" && script_key("scripts/a.txt").isEmpty());
+}
+
+static void test_scripts() {
+    QTemporaryDir dir;
+    auto put = [](const QString& path, const QByteArray& bytes) {
+        QDir().mkpath(QFileInfo(path).path());
+        QFile f(path);
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    auto get = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("(none)");
+    };
+    const QString res = QDir(dir.path()).canonicalPath() + "/client/res", scripts = res + "/scripts/";
+    QDir().mkpath(res + "/mesh");
+    QDir().mkpath(res + "/textures");
+    const QByteArray shipped = "require('o_mis')\r\nfunction onClientUse(self, msg)\r\n\tself:DisplayChatBubble{wsText = \"Hi\"}\n\tmsg.user:PlayAnimation{animationID = \"talk\"}\r\nend\r\n";
+    put(scripts + "Client/npc.lua", shipped);
+    put(scripts + "o_mis.lua", "SHARED = 1\nfunction onStartup(self)\n\tself:SetVar('a', self:GetVar('b'))\nend\nfunction onProximityUpdate(self, msg)\n\tif msg.status == 'ENTER' then GAMEOBJ:GetTimer():AddTimerWithCancel(1, 'x', self) end\nend\n");
+    put(scripts + "ai/L_SERVER.lua", "function onUse(self, msg) end");
+    put(scripts + "broken.lua", "function onUse(self, msg)\n");
+
+    DbManager db;
+    db.open((res + "/cdclient.sqlite").toStdString());
+    db.exec("CREATE TABLE Objects (id INT32, name TEXT4, type TEXT4, description TEXT4, displayName TEXT4);"
+            "INSERT INTO Objects (id, name) VALUES (1, 'one'), (2, 'two'), (3, 'three'), (4, 'four');"
+            "CREATE TABLE ComponentsRegistry (id INT32, component_type INT32, component_id INT32);"
+            "INSERT INTO ComponentsRegistry VALUES (1, 5, 10), (2, 5, 10), (3, 5, -1);"
+            "CREATE TABLE ScriptComponent (id INT32, script_name TEXT4, client_script_name TEXT4);"
+            "INSERT INTO ScriptComponent VALUES (10, 'scripts\\ai\\L_SERVER.lua', 'scripts\\client\\NPC.lua'), (12, NULL, 'scripts\\none.lua');"
+            "CREATE TABLE ZoneTable (zoneID INT32, zoneName TEXT4, scriptID INT32); INSERT INTO ZoneTable VALUES (7, 'a\\z.luz', 12);"
+            "CREATE TABLE Other (id INT32, whatever TEXT4); INSERT INTO Other VALUES (5, 'scripts\\o_mis.lua');");
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    Names names(db);
+    QString error, status;
+    QObject::connect(&editor, &Editor::failed, [&](const QString& m) { error = m; });
+
+    // The index
+    const auto index = ScriptIndex::read(res);
+    using Kind = ScriptIndex::Fact::Kind;
+    CHECK(index->scripts() == 4 && index->broken().size() == 1 && index->broken().contains("scripts/broken.lua"));
+    CHECK(index->handler("onUse") && index->handler("onUse")->count == 2 && index->find(Kind::Method, "GAMEOBJ", "GetTimer") && index->find(Kind::Method, "GetTimer()", "AddTimerWithCancel"));
+    const auto* bubble = index->find(Kind::Method, "self", "DisplayChatBubble");
+    CHECK(bubble && bubble->arguments == QStringList("wsText") && bubble->file == "scripts/Client/npc.lua" && bubble->line == 3);
+    CHECK(index->find(Kind::Field, "onProximityUpdate", "status") && index->needing("scripts/o_mis.lua").size() == 1);
+
+    // Checks
+    auto said = [&](const char* text) {
+        QStringList out;
+        for (const auto& p : check_script(text, res, index.get())) out << QString("%1%2 %3").arg(p.error ? "E" : "W").arg(p.line).arg(p.text);
+        return out;
+    };
+    CHECK(said("local a = 1\nfunction onStartup(self) a = 2 end").isEmpty());
+    auto typo = said("function onProximtyUpdate(self, msg) end");
+    CHECK(typo.size() == 1 && typo[0].startsWith("W1") && typo[0].contains("mean onProximityUpdate?"));
+    CHECK(said("function OnStartup(self) end").value(0).contains("mean onStartup?") && said("function onlyMine(self) end").isEmpty());
+    CHECK(said("\nfunction onStartup(self) self:DisplayChatBuble{} end").value(0).contains("mean DisplayChatBubble?") && said("self:SomethingElse()").isEmpty());
+    const auto missing = said("function onStartup(self)\n\ttarget = 1\n\tshared = 2\n\tself:SetVar(target)\nend\nfunction x() print(shared) end");
+    CHECK(missing.size() == 1 && missing[0].startsWith("W2 target"));
+    CHECK(said("require('o_mis') function x() SHARED = 2 end").isEmpty() && said("require('ai/none')").value(0).startsWith("W1 scripts/ai/none.lua is not"));
+    CHECK(said("x = = 1").value(0).startsWith("E1"));
+
+    // Completion
+    auto offers = [&](const char* text) { return complete_script(text, QString(text).size(), *index).words; };
+    CHECK(offers("function onC") == QStringList("onClientUse(self, msg)") && offers("self:Display") == QStringList("DisplayChatBubble") && offers("GAMEOBJ:") == QStringList("GetTimer"));
+    CHECK(offers("GAMEOBJ:GetTimer():") == QStringList("AddTimerWithCancel") && offers("function onProximityUpdate(self, msg)\n x = msg.") == QStringList("status"));
+    CHECK(offers("self:DisplayChatBubble{ ") == QStringList("wsText") && offers("-- self:").isEmpty() && offers("x = 'self:").isEmpty() && offers("local target = 1\nx = tar") == QStringList("target"));
+
+    // Who names them
+    auto uses = script_uses(db);
+    CHECK(uses.size() == 6);  // two scripts for two objects, one for the zone, one elsewhere
+    CHECK(only_for_server("scripts/ai/L_SERVER.lua", uses) && !only_for_server("scripts/client/npc.lua", uses) && only_for_server("scripts/x_server.lua", uses));
+    CHECK(scripts_of(db, 1).shared && scripts_of(db, 3).registry && !scripts_of(db, 3).row && scripts_of_zone(db, 7).client == "scripts\\none.lua");
+    CHECK(find_in_scripts(res, "CHATBUBBLE").size() == 1);
+
+    // The panel
+    ScriptsPanel panel(editor, names);
+    QObject::connect(&panel, &ScriptsPanel::status_message, [&](const QString& m) { status = m; });
+    panel.wait();
+    CHECK(panel.index() && panel.index()->scripts() == 4 && panel.list(1)->topLevelItemCount() > 8);
+    CHECK(!panel.open_script("scripts\\none.lua") && status.contains("not among") && panel.open_script("scripts\\client\\NPC.lua", 3));
+    CHECK(panel.current() == "scripts/client/npc.lua" && panel.edit()->textCursor().blockNumber() == 2 && panel.problems().empty() && panel.unsaved().isEmpty());
+    CHECK(panel.list(3)->topLevelItemCount() == 2);  // objects 1 and 2
+    auto type = [&](const QString& text) { panel.edit()->textCursor().insertText(text); };
+    type("\tprint(\"new\")\n");
+    CHECK(panel.unsaved() == QStringList("scripts/Client/npc.lua") && get(scripts + "Client/npc.lua") == shipped);
+    CHECK(panel.open_script("scripts/o_mis.lua") && panel.unsaved().size() == 1);  // kept while another one is open
+    CHECK(panel.open_script("scripts/client/npc.lua") && panel.edit()->toPlainText().contains("new") && panel.save() && panel.unsaved().isEmpty());
+    QByteArray changed = shipped;
+    changed.insert(shipped.indexOf("\tself:"), "\tprint(\"new\")\r\n");
+    CHECK(get(scripts + "Client/npc.lua") == changed && undo.count() == 1);  // the \n of the line below is still one
+    CHECK(ScriptIndex::read(res)->find(Kind::Method, "self", "DisplayChatBubble")->line == 3);  // the client's own counts
+    undo.undo();
+    CHECK(get(scripts + "Client/npc.lua") == shipped && !panel.edit()->toPlainText().contains("new") && panel.unsaved().isEmpty());
+    undo.redo();
+    CHECK(panel.edit()->toPlainText().contains("new"));
+    undo.undo();
+    // Another program wrote it
+    type("-- mine\n");
+    put(scripts + "Client/npc.lua", "-- theirs");
+    CHECK(!panel.save() && status.contains("another program") && get(scripts + "Client/npc.lua") == "-- theirs" && panel.unsaved().size() == 1);
+    CHECK(panel.save(true) && get(scripts + "Client/npc.lua").contains("mine"));
+    type(QString::fromUtf8("-- \xE4\xBD\xA0"));
+    CHECK(!panel.save() && error.contains("not a letter") && panel.unsaved().size() == 1);
+    panel.discard();
+    CHECK(panel.unsaved().isEmpty() && panel.edit()->toPlainText().contains("mine"));
+    type("end end");
+    panel.check();
+    CHECK(!panel.problems().empty() && panel.problems()[0].error && panel.list(0)->topLevelItemCount() == static_cast<int>(panel.problems().size()));
+    panel.discard();
+
+    // New ones: an object that shares, one with an empty component, one without
+    const auto& templates = script_templates();
+    for (const ScriptTemplate& t : templates) CHECK(!read_lua(t.text).error);
+    CHECK(panel.new_script(1, "mine", templates[0]) && panel.current() == "scripts/mods/mine.lua" && get(scripts + "mods/mine.lua").startsWith("-- Says"));
+    CHECK(scripts_of(db, 1).client == "scripts\\mods\\mine.lua" && scripts_of(db, 1).server == "scripts\\ai\\L_SERVER.lua" && !scripts_of(db, 1).shared && scripts_of(db, 1).component == 13);
+    CHECK(scripts_of(db, 2).client == "scripts\\client\\NPC.lua" && scripts_of(db, 2).component == 10);
+    CHECK(!panel.new_script(1, "MINE", templates[1]) && error.contains("already") && !panel.new_script(1, "../x", templates[1]) && !panel.new_script(99, "other", templates[1]) && !QFileInfo::exists(scripts + "mods/other.lua"));
+    CHECK(panel.new_script(1, "second", templates[1]) && scripts_of(db, 1).component == 13);  // its own row by now
+    CHECK(panel.new_script(3, "third", templates[2]) && scripts_of(db, 3).client.contains("third") && one(db, "SELECT COUNT(*) FROM ComponentsRegistry WHERE id=3") == "1");
+    CHECK(panel.new_script(4, "fourth", templates.back()) && scripts_of(db, 4).server.contains("fourth") && scripts_of(db, 4).client.isEmpty());
+    undo.undo();
+    CHECK(!scripts_of(db, 4).registry && !QFileInfo::exists(scripts + "mods/fourth.lua") && panel.current().isEmpty());
+    CHECK(ScriptIndex::read(res)->scripts() == 4);  // still only the client's
+}
+
+// With every script of the client
+static void test_client_scripts(const char* path, const QString& res) {
+    DbManager db;
+    db.open(path, false);
+    QElapsedTimer timer;
+    timer.start();
+    const auto index = ScriptIndex::read(res);
+    const qint64 read = timer.restart();
+    const auto uses = script_uses(db);
+    const qint64 named = timer.restart();
+    const auto in_zones = zone_script_uses(res, zone_folders(db));
+    std::printf("scripts: %d read in %lld ms, %zu functions and messages; %zu uses in the database in %lld ms, %zu in zones in %lld ms\n", index->scripts(), read, index->facts().size(),
+                uses.size(), named, in_zones.size(), timer.elapsed());
+    if (index->scripts() != 1798) return;  // not the 1.10.64 client as it came
+    // luac 5.1 refuses the same ones, at the same lines
+    const QMap<QString, int> broken = {{"scripts/ai/act/l_npc_meteor1.lua", 10}, {"scripts/ai/act/l_npc_meteor2.lua", 10}, {"scripts/ai/act/l_npc_meteor3.lua", 10}, {"scripts/ai/act/l_npc_meteor4.lua", 10},
+                                       {"scripts/ai/dmb/l_switch_shipwheel.lua", 21}, {"scripts/ai/pets/l_pet_bouncer_client.lua", 104}, {"scripts/ai/pets/l_pet_switch_client.lua", 57},
+                                       {"scripts/ai/snd/l_music_collide.lua", 12}, {"scripts/ai/minigame/ag_battle/ag_battle_strike_maelstrom_effects_01.lua", 3},
+                                       {"scripts/ai/minigame/objects/minigaeme_deathplane.lua", 12}, {"scripts/ai/minigame/siege/client/seiege_timer_client.lua", 18},
+                                       {"scripts/ai/minigame/siege/objects/loot_capture_object_client.lua", 8}, {"scripts/ai/wild/l_gp_control-vine.lua", 38},
+                                       {"scripts/client/ai/np/l_np_statue_scene_1.lua", 101}, {"scripts/ai/spidercave/spider_boss_battle/spider_model.lua", 14}};
+    CHECK(index->broken().keys() == broken.keys());
+    for (auto it = broken.begin(); it != broken.end(); ++it) CHECK(index->broken().value(it.key()).line == it.value());
+    int warnings = 0, with = 0;
+    for (const QString& file : script_files(res)) {
+        QFile f(res + "/" + file);
+        CHECK(f.open(QIODevice::ReadOnly));
+        const QByteArray bytes = f.readAll();
+        const ScriptText text(bytes);
+        QByteArray round = text.with(text.text() + "x");  // goes by lines, not by the shortcut for the same text
+        round.chop(1);
+        CHECK(round == bytes);
+        const int found = static_cast<int>(check_script(text.text(), res, index.get()).size());
+        warnings += found;
+        with += found > 0;
+    }
+    std::printf("scripts: %d warnings and errors in %d of the game's own\n", warnings, with);
+    using Kind = ScriptIndex::Fact::Kind;
+    CHECK(index->handler("onStartup")->scripts > 900 && index->find(Kind::Method, "self", "PlayFXEffect")->arguments.contains("effectID") && index->find(Kind::Field, "onProximityUpdate", "objId"));
+    // What the templates use, the game's scripts use
+    for (const ScriptTemplate& t : script_templates()) {
+        const auto problems = check_script(t.text, res, index.get());
+        CHECK(problems.empty());
+        const auto code = read_lua(t.text);
+        for (const auto& c : code.calls) CHECK(index->find(Kind::Method, script_owner(c.owner), c.name));
+        for (const auto& f : code.fields) CHECK(index->find(Kind::Field, f.handler, f.name));
+    }
+    CHECK(uses.size() > 1500 && in_zones.size() > 20);
+}
+
 // With the client's files as well
 static void test_minifig(const char* path, const QString& res) {
     DbManager db;
@@ -2447,6 +2668,8 @@ int main(int argc, char** argv) {
     test_outline();
     test_bulk();
     test_client_files();
+    test_lua();
+    test_scripts();
     if (argc > 1) {
         test_real(argv[1]);
         test_loot(argv[1]);
@@ -2465,6 +2688,7 @@ int main(int argc, char** argv) {
         test_bulk_lists(argv[1]);
         test_all_new_numbers(argv[1]);
         test_lists(argv[1]);
+        if (argc > 2) test_client_scripts(argv[1], argv[2]);
         if (argc > 2) test_minifig(argv[1], argv[2]);
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);

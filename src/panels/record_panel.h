@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QPushButton>
 #include <QSplitter>
 #include <QTabWidget>
@@ -59,6 +60,8 @@ signals:
     void status_message(const QString& msg);
     void go_to_row(const std::string& table, int64_t rowid);
     void try_loot(qlonglong object);
+    void edit_script(const QString& path);
+    void new_script(qlonglong object);
 
 private:
     struct Link { const char *table, *column, *unique_column; };  // rows of `table` with column = key
@@ -80,6 +83,7 @@ private:
     void item_edited(QTreeWidgetItem* item, int column);
     void context_menu(const QPoint& pos);
     void ask_npc();
+    void fill_script_menu(QMenu* menu);
     void ask_duplicate();
     void ask_component();
     void remove_record();
@@ -109,7 +113,7 @@ private:
     PreviewView* preview_;       // the tab
     PreviewView* beside_form_;
     QSplitter* form_page_;
-    QPushButton *new_npc_, *duplicate_, *add_component_, *delete_;
+    QPushButton *new_npc_, *script_, *duplicate_, *add_component_, *delete_;
 };
 
 } // namespace resource_manager

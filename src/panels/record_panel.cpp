@@ -1,5 +1,7 @@
 #include "record_panel.h"
+#include "core/client_files.h"
 #include "core/goods.h"
+#include "core/scripts.h"
 #include "npc_dialog.h"
 #include "picker.h"
 
@@ -10,7 +12,6 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
-#include <QMenu>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QSplitter>
@@ -137,6 +138,9 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
 
     new_npc_ = new QPushButton("New NPC…");
     connect(new_npc_, &QPushButton::clicked, this, &RecordPanel::ask_npc);
+    script_ = new QPushButton("Script");
+    script_->setMenu(new QMenu(script_));
+    connect(script_->menu(), &QMenu::aboutToShow, this, [this] { fill_script_menu(script_->menu()); });
     duplicate_ = new QPushButton("Duplicate…");
     add_component_ = new QPushButton("Add component…");
     delete_ = new QPushButton("Delete");
@@ -157,6 +161,7 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     top->addWidget(title_, 1);
     top->addWidget(language_);
     top->addWidget(new_npc_);
+    top->addWidget(script_);
     top->addWidget(add_component_);
     top->addWidget(duplicate_);
     top->addWidget(delete_);
@@ -386,6 +391,7 @@ void RecordPanel::show_current() {
     const bool open = db_.is_open() && key_ >= 0;
     add_component_->setVisible(objects);
     new_npc_->setVisible(objects);
+    script_->setVisible(open && (objects || (std::string(k.table) == "ZoneTable" && scripts_of_zone(db_, key_).row)));
     new_npc_->setEnabled(db_.is_open());
     for (auto* b : {duplicate_, add_component_, delete_}) b->setEnabled(open);
     if (!open) {
@@ -444,6 +450,22 @@ void RecordPanel::ask_npc() {
     dialog.look_like(key_);  // the open one, if it is a minifig
     while (dialog.exec() == QDialog::Accepted)
         if (add_npc(dialog.plan())) return;  // else it stays, with what was typed
+}
+
+void RecordPanel::fill_script_menu(QMenu* menu) {
+    menu->clear();
+    const bool object = std::string(kind().table) == "Objects";
+    const ObjectScripts has = object ? scripts_of(db_, key_) : scripts_of_zone(db_, key_);
+    const QString res = res_folder(db_.path());
+    for (const bool server : {false, true}) {
+        const QString path = server ? has.server : has.client;
+        if (path.isEmpty()) continue;
+        const bool there = !client_file(res, path).isEmpty();
+        auto* action = menu->addAction(QString("Edit %1: %2%3").arg(server ? "script of the server" : "script", QString(path).replace('\\', '/').section('/', -1), there ? "" : "  (the client does not have it)"),
+                                       this, [this, path] { emit edit_script(path); });
+        action->setEnabled(there);
+    }
+    if (object) menu->addAction("New script…", this, [this] { emit new_script(key_); });
 }
 
 void RecordPanel::fill_view() {
