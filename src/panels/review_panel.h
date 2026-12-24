@@ -4,6 +4,7 @@
 
 #include "core/compare.h"
 #include "core/editor.h"
+#include "core/package.h"
 #include "core/relations.h"
 
 #include <QLabel>
@@ -24,6 +25,9 @@ public:
     // Show what an SQL file would change; apply() then makes the changes, as one step to undo.
     bool preview(const QString& sql_path);
     bool apply();
+    // What was compared last as a package, with the game text changed since its own backup.
+    ModPackage package() const;
+    bool save_package(const ModPackage& package, const QString& path);
     QTreeWidget* tree() const { return tree_; }
 
 signals:
@@ -32,15 +36,17 @@ signals:
 
 private:
     void save_sql();
+    void ask_package();
+    QString package_text() const;
     void show_diffs(const QString& what);
 
     Editor& editor_;
     DbManager& db_;
     Names& names_;
-    std::string backup_;
+    std::string backup_, compared_;
     std::vector<TableDiff> diffs_;
     QLabel* title_;
-    QPushButton *changes_, *save_, *apply_;
+    QPushButton *changes_, *save_, *package_, *apply_;
     QTreeWidget* tree_;
 };
 

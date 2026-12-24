@@ -8,6 +8,7 @@
 #include "db_manager.h"
 
 #include <map>
+#include <set>
 #include <tuple>
 
 namespace cdclient_manager {
@@ -69,6 +70,13 @@ MergePlan plan_merge(DbManager& mine, const std::string& base, const std::vector
 // `given` and a number for each clash: the next one above that no database uses. The open
 // database, or else the first source, keeps its own.
 NewNumbers new_numbers(DbManager& mine, const std::vector<MergeSource>& sources, const std::vector<NumberClash>& clashes, NewNumbers given = {});
+
+// Every table and column whose number is what other rows refer to a thing by.
+std::vector<std::pair<std::string, std::string>> numbered_things();
+std::set<qlonglong> numbers_of(DbManager& db, const std::string& table, const std::string& column);  // above 0
+// The table of such a thing and those with rows that belong to it alone, with the column that has
+// its number. columns: the tables there are.
+std::vector<std::pair<std::string, std::string>> rows_of_thing(const std::string& table, const std::map<std::string, std::vector<std::string>>& columns);
 
 // Make the chosen changes. Returns how many rows changed.
 int apply_merge(Batch& batch, const MergePlan& plan);

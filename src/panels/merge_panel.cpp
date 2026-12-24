@@ -27,12 +27,12 @@ struct Busy {
 };
 QString counted(qulonglong n, const char* one, const char* many) { return QString("%1 %2").arg(n).arg(n == 1 ? one : many); }
 const char* const kFiles = "CDClient databases (*.sqlite *.db *.fdb);;All files (*)";
+const char* const kSourceFiles = "CDClient databases and packages (*.sqlite *.db *.fdb *.cdpackage);;All files (*)";
 } // namespace
 
 MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(parent), editor_(editor), db_(editor.db()), names_(names) {
     base_name_ = new QLineEdit;
     base_name_->setReadOnly(true);
-    base_name_->setPlaceholderText("not known: every difference then counts as a change, and no row as removed");
     auto* choose_base = new QPushButton("Choose…");
     auto* no_base = new QPushButton("None");
     base_text_button_ = new QPushButton("Game text…");
@@ -47,7 +47,7 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     connect(text_, &QPushButton::clicked, this, [=, this] { if (list_->currentRow() >= 0) ask_text(list_->currentRow()); });
     list_ = new QListWidget;
     list_->setMaximumHeight(125);
-    auto* add = new QPushButton("Add databases…");
+    auto* add = new QPushButton("Add files…");
     remove_ = new QPushButton("Remove");
     compare_ = new QPushButton("Compare");
     about_ = new QLabel;
@@ -67,13 +67,14 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     });
     connect(no_base, &QPushButton::clicked, this, [this] { set_base({}); });
     connect(add, &QPushButton::clicked, this, [this] {
-        for (const QString& path : QFileDialog::getOpenFileNames(this, "Databases to compare and merge", {}, kFiles)) add_source(path);
+        for (const QString& path : QFileDialog::getOpenFileNames(this, "Databases and packages to compare and merge", {}, kSourceFiles)) add_source(path);
     });
     connect(remove_, &QPushButton::clicked, this, [this] {
         const int row = list_->currentRow();
         if (row < 0) return;
         delete list_->takeItem(row);
         sources_.erase(sources_.begin() + row);
+        packages_.erase(packages_.begin() + row);
         show_files();
         numbers_.clear();
         forget();
@@ -110,6 +111,7 @@ MergePanel::MergePanel(Editor& editor, Names& names, QWidget* parent) : QWidget(
     layout->addWidget(about_);
     layout->addWidget(tree_, 1);
     layout->addLayout(bottom);
+    show_files();
     forget();
 }
 
@@ -121,7 +123,7 @@ void MergePanel::reload() {
 void MergePanel::forget() {
     plan_ = {};
     tree_->clear();
-    about_->setText("Add the databases whose changes should go into the open one.");
+    about_->setText("Add the databases or packages whose changes should go into the open database.");
     renumber_->hide();
     merge_->hide();
     only_conflicts_->hide();
@@ -159,11 +161,22 @@ bool MergePanel::add_source(const QString& path) {
     Busy busy;
     try {
         if (db_.is_open() && QFileInfo(path) == QFileInfo(QString::fromStdString(db_.path()))) throw DbError("That is the open database.");
-        MergeSource source{QFileInfo(path).fileName(), as_sqlite(path), locale_beside(path)};
+        std::optional<ModPackage> package;
+        MergeSource source;
+        if (path.endsWith(".cdpackage", Qt::CaseInsensitive)) {
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) throw DbError("Could not open " + path.toStdString());
+            package = read_package(file.readAll());
+            if (package->name.isEmpty()) package->name = QFileInfo(path).completeBaseName();
+            source.name = package->name;
+        } else {
+            source = {QFileInfo(path).fileName(), as_sqlite(path), locale_beside(path)};
+        }
         // Two files of one name: with their folders
         for (const MergeSource& s : sources_)
             if (s.name == source.name) source.name = QFileInfo(path).dir().dirName() + "/" + source.name;
         sources_.push_back(std::move(source));
+        packages_.push_back(std::move(package));
     } catch (const DbError& e) {
         emit editor_.failed(QString::fromUtf8(e.what()));
         return false;
@@ -177,6 +190,10 @@ bool MergePanel::add_source(const QString& path) {
     return true;
 }
 
+bool MergePanel::only_packages() const {
+    return !packages_.empty() && std::all_of(packages_.begin(), packages_.end(), [](const auto& p) { return p.has_value(); });
+}
+
 void MergePanel::set_text(int source, const QString& path) {
     (source < 0 ? base_text_ : sources_.at(static_cast<size_t>(source)).text) = path;
     show_files();
@@ -185,15 +202,36 @@ void MergePanel::set_text(int source, const QString& path) {
 
 void MergePanel::show_files() {
     auto with = [](const QString& file, const QString& text) { return file + (text.isEmpty() ? QString("   (no game text found)") : "   with " + text); };
+    base_name_->setPlaceholderText(only_packages() ? "not needed: packages know what they were made from"
+                                                   : "not known: every difference then counts as a change, and no row as removed");
     base_name_->setText(base_file_.isEmpty() ? QString() : with(base_file_, base_text_));
-    for (int i = 0; i < list_->count(); ++i) list_->item(i)->setText(with(list_->item(i)->data(Qt::UserRole).toString(), sources_[static_cast<size_t>(i)].text));
+    for (int i = 0; i < list_->count(); ++i)
+        if (const auto& p = packages_[static_cast<size_t>(i)]) {
+            list_->item(i)->setText(QString("Package %1 %2%3: %4, %5").arg(p->name, p->version, p->author.isEmpty() ? "" : " by " + p->author, counted(p->rows.size(), "row", "rows"), counted(p->texts.size(), "text", "texts")));
+            list_->item(i)->setToolTip(p->about);
+        } else list_->item(i)->setText(with(list_->item(i)->data(Qt::UserRole).toString(), sources_[static_cast<size_t>(i)].text));
 }
 
 bool MergePanel::compare() {
     if (!db_.is_open() || sources_.empty()) return false;
     Busy busy;
     try {
-        plan_ = plan_merge(db_, base_, sources_, numbers_, &names_.locale(), base_text_);
+        if (only_packages()) {
+            unpacked_ = std::make_unique<QTemporaryDir>();
+            std::vector<ModPackage> packages;
+            for (size_t i = 0; i < packages_.size(); ++i) {
+                packages.push_back(*packages_[i]);
+                packages.back().name = sources_[i].name;
+            }
+            const Unpacked u = unpack(db_, &names_.locale(), packages, unpacked_->path());
+            sources_ = u.sources;
+            plan_ = plan_merge(db_, u.base, sources_, numbers_, &names_.locale(), u.base_text);
+            plan_.notes = u.notes + plan_.notes;
+        } else {
+            if (std::any_of(packages_.begin(), packages_.end(), [](const auto& p) { return p.has_value(); }))
+                throw DbError("Packages know what they were made from, whole databases do not. Merge one kind first, then the other.");
+            plan_ = plan_merge(db_, base_, sources_, numbers_, &names_.locale(), base_text_);
+        }
     } catch (const DbError& e) {
         forget();
         about_->setText(QString::fromUtf8(e.what()));
@@ -209,7 +247,7 @@ void MergePanel::show_plan() {
     for (const MergeSource& s : sources_) headers << s.name;
     tree_->setColumnCount(static_cast<int>(headers.size()));
     tree_->setHeaderLabels(headers);
-    tree_->setColumnHidden(kBase, base_.empty());
+    tree_->setColumnHidden(kBase, base_.empty() && !only_packages());
     tree_->setColumnWidth(kWhere, 380);
     for (int c = 1; c < headers.size(); ++c) tree_->setColumnWidth(c, 190);
 

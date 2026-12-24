@@ -4,6 +4,7 @@
 
 #include "core/editor.h"
 #include "core/merge.h"
+#include "core/package.h"
 #include "core/relations.h"
 
 #include <QCheckBox>
@@ -14,6 +15,8 @@
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QWidget>
+#include <memory>
+#include <optional>
 
 namespace cdclient_manager {
 
@@ -23,7 +26,7 @@ public:
     MergePanel(Editor& editor, Names& names, QWidget* parent = nullptr);
 
     void reload();  // another database was opened
-    // .sqlite or the game's .fdb. An empty base: none.
+    // .sqlite, the game's .fdb, or as a source also a package. An empty base: none.
     bool set_base(const QString& path);
     bool add_source(const QString& path);
     // The locale.xml of a source (from 0) or of the base (-1), where it is not beside the database.
@@ -42,6 +45,7 @@ signals:
     void status_message(const QString& msg);
 
 private:
+    bool only_packages() const;
     std::string as_sqlite(const QString& path);
     void show_plan();
     void mark();
@@ -56,6 +60,8 @@ private:
     std::string base_;
     QString base_file_, base_text_;
     std::vector<MergeSource> sources_;
+    std::vector<std::optional<ModPackage>> packages_;  // of each source, if it is one
+    std::unique_ptr<QTemporaryDir> unpacked_;
     NewNumbers numbers_;
     MergePlan plan_;
     bool merging_ = false;

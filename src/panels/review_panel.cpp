@@ -1,13 +1,20 @@
 #include "review_panel.h"
 
 #include <QApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QSaveFile>
+#include <QSettings>
 #include <QVBoxLayout>
+#include <QRegularExpression>
 #include <array>
 
 namespace cdclient_manager {
@@ -27,6 +34,9 @@ ReviewPanel::ReviewPanel(Editor& editor, Names& names, QWidget* parent)
     changes_->setToolTip("Compared with the backup made when the database was first opened here");
     auto* other = new QPushButton("Compare with…");
     save_ = new QPushButton("Save changes as SQL…");
+    package_ = new QPushButton("Save as package…");
+    package_->setToolTip("The changes and the edited game text in one file, for the Merge tab of others");
+    connect(package_, &QPushButton::clicked, this, &ReviewPanel::ask_package);
     auto* import = new QPushButton("Import SQL…");
     import->setToolTip("Shows what the file would change first");
     apply_ = new QPushButton("Apply these changes");
@@ -55,7 +65,7 @@ ReviewPanel::ReviewPanel(Editor& editor, Names& names, QWidget* parent)
     });
 
     auto* top = new QHBoxLayout;
-    for (auto* b : {changes_, other, save_, import, check, apply_}) top->addWidget(b);
+    for (auto* b : {changes_, other, save_, package_, import, check, apply_}) top->addWidget(b);
     top->addStretch();
     auto* layout = new QVBoxLayout(this);
     layout->addLayout(top);
@@ -71,6 +81,7 @@ void ReviewPanel::set_backup(const std::string& path) {
     title_->clear();
     changes_->setEnabled(!path.empty());
     save_->setEnabled(false);
+    package_->setEnabled(false);
     apply_->hide();
 }
 
@@ -80,6 +91,7 @@ void ReviewPanel::compare_with(const std::string& path) {
     tree_->clear();
     diffs_.clear();
     save_->setEnabled(false);
+    package_->setEnabled(false);
     apply_->hide();
     try {
         diffs_ = compare(db_, path);
@@ -87,6 +99,8 @@ void ReviewPanel::compare_with(const std::string& path) {
         title_->setText(QString::fromUtf8(e.what()));
         return;
     }
+    compared_ = path;
+    package_->setEnabled(!diffs_.empty() || !package_text().isEmpty());
     show_diffs(QString("Compared with %1").arg(QString::fromStdString(path)));
 }
 
@@ -96,6 +110,7 @@ bool ReviewPanel::preview(const QString& sql_path) {
     tree_->clear();
     diffs_.clear();
     save_->setEnabled(false);
+    package_->setEnabled(false);
     apply_->hide();
     QFile file(sql_path);
     try {
@@ -169,6 +184,73 @@ void ReviewPanel::show_diffs(const QString& what) {
     save_->setEnabled(!diffs_.empty());
 }
 
+// The game text from before: the copy made with its first edit, or that of the other database
+QString ReviewPanel::package_text() const {
+    const QString now = names_.locale().path();
+    if (now.isEmpty() || compared_.empty()) return {};
+    const QFileInfo info(now);
+    const QString before = compared_ == backup_ ? info.path() + "/" + info.completeBaseName() + ".before-edits.xml" : locale_beside(QString::fromStdString(compared_));
+    return QFileInfo(before).isFile() && QFileInfo(before) != info ? before : QString();
+}
+
+ModPackage ReviewPanel::package() const { return make_package(compared_, db_.path(), package_text(), names_.locale().path()); }
+
+bool ReviewPanel::save_package(const ModPackage& package, const QString& path) {
+    try {
+        const QByteArray json = write_package(package);
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(json) != json.size() || !file.commit())
+            throw DbError("Could not write " + path.toStdString() + ": " + file.errorString().toStdString());
+    } catch (const DbError& e) {
+        emit editor_.failed(QString::fromUtf8(e.what()));
+        return false;
+    }
+    emit status_message("Saved " + path);
+    return true;
+}
+
+void ReviewPanel::ask_package() {
+    ModPackage made;
+    try {
+        Busy busy;
+        made = package();
+    } catch (const DbError& e) {
+        emit editor_.failed(QString::fromUtf8(e.what()));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle("Save as package");
+    auto* form = new QFormLayout(&dialog);
+    auto *name = new QLineEdit, *version = new QLineEdit("1.0"), *author = new QLineEdit(QSettings().value("package_author").toString());
+    auto* about = new QPlainTextEdit;
+    about->setTabChangesFocus(true);
+    about->setFixedHeight(90);
+    form->addRow("Name", name);
+    form->addRow("Version", version);
+    form->addRow("Author", author);
+    form->addRow("What it does", about);
+    auto* holds = new QLabel(QString("Changed rows: %1. Changed texts: %2. Models, scripts and zones are not in it.").arg(made.rows.size()).arg(made.texts.size()));
+    holds->setWordWrap(true);
+    form->addRow(holds);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    auto* save = buttons->button(QDialogButtonBox::Save);
+    save->setEnabled(false);
+    connect(name, &QLineEdit::textChanged, save, [save](const QString& text) { save->setEnabled(!text.trimmed().isEmpty()); });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) return;
+    made.name = name->text().trimmed();
+    made.version = version->text().trimmed();
+    made.author = author->text().trimmed();
+    made.about = about->toPlainText().trimmed();
+    QSettings().setValue("package_author", made.author);
+    QString file = made.name;
+    file.replace(QRegularExpression("[^\\w.-]+"), "-");
+    const QString path = QFileDialog::getSaveFileName(this, "Save as package", file + ".cdpackage", "CDClient packages (*.cdpackage)");
+    if (!path.isEmpty()) save_package(made, path);
+}
+
 void ReviewPanel::save_sql() {
     const QString path = QFileDialog::getSaveFileName(this, "Save changes as SQL", "changes.sql", "SQL (*.sql)");
     if (path.isEmpty()) return;
@@ -186,6 +268,7 @@ void ReviewPanel::check_references() {
     tree_->clear();
     diffs_.clear();
     save_->setEnabled(false);
+    package_->setEnabled(false);
     apply_->hide();
     tree_->setHeaderLabels({"Where", "Value", "Row"});
     int total = 0;

@@ -249,14 +249,7 @@ std::map<qlonglong, QStringList> meanings(DbManager& db, const Parent& parent, c
             out[n] << text;
         });
     };
-    collect(parent.table, parent.column);
-    for (const Relation& r : relations())
-        if (parent.table == r.parent && parent.column == r.parent_column) {
-            // Its own rows: those with this number in front
-            const auto known = columns_of.find(r.table);
-            if (known != columns_of.end() && known->second.front() == r.column) collect(r.table, r.column);
-            else if (const TableKey* k = table_key(r.table); k && std::string(k->columns.front()) == r.column) collect(r.table, r.column);
-        }
+    for (const auto& [table, column] : rows_of_thing(parent.table, columns_of)) collect(table, column);
     for (auto& [n, rows] : out) rows.sort();
     return out;
 }
@@ -507,14 +500,7 @@ MergePlan plan_merge(DbManager& mine, const std::string& base_path, const std::v
     if (!with_base) return plan;
     for (const Parent& p : parents()) {
         if (!columns_of.contains(p.table)) continue;
-        auto numbers_in = [&](DbManager& db) {
-            std::set<qlonglong> out;
-            const auto own = db.column_names(p.table);
-            if (std::find(own.begin(), own.end(), p.column) != own.end())
-                db.query("SELECT DISTINCT " + DbManager::quoted(p.column) + " FROM " + DbManager::quoted(p.table) + " WHERE " + DbManager::quoted(p.column) + " > 0;",
-                         [&](sqlite3_stmt* s) { out.insert(sqlite3_column_int64(s, 0)); });
-            return out;
-        };
+        auto numbers_in = [&](DbManager& db) { return numbers_of(db, p.table, p.column); };
         const std::set<qlonglong> old = numbers_in(*base);
         std::map<qlonglong, std::vector<int>> owners;
         auto look = [&](DbManager& db, int who) {
@@ -566,6 +552,40 @@ NewNumbers new_numbers(DbManager& mine, const std::vector<MergeSource>& sources,
         }
     }
     return given;
+}
+
+std::vector<std::pair<std::string, std::string>> numbered_things() {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const Parent& p : parents()) out.emplace_back(p.table, p.column);
+    return out;
+}
+
+std::set<qlonglong> numbers_of(DbManager& db, const std::string& table, const std::string& column) {
+    std::set<qlonglong> out;
+    const auto own = db.column_names(table);
+    if (std::find(own.begin(), own.end(), column) != own.end())
+        db.query("SELECT DISTINCT " + DbManager::quoted(column) + " FROM " + DbManager::quoted(table) + " WHERE " + DbManager::quoted(column) + " > 0;",
+                 [&](sqlite3_stmt* s) { out.insert(sqlite3_column_int64(s, 0)); });
+    return out;
+}
+
+std::vector<std::pair<std::string, std::string>> rows_of_thing(const std::string& table, const std::map<std::string, std::vector<std::string>>& columns) {
+    std::vector<std::pair<std::string, std::string>> out;
+    auto add = [&](const std::string& t, const std::string& c) {
+        const auto known = columns.find(t);
+        const std::pair one(t, c);
+        if (known != columns.end() && std::find(known->second.begin(), known->second.end(), c) != known->second.end() && std::find(out.begin(), out.end(), one) == out.end()) out.push_back(one);
+    };
+    for (const Parent& p : parents())
+        if (p.table == table) add(p.table, p.column);
+    // Its own rows: those with this number in front
+    for (const Relation& r : relations()) {
+        if (table != r.parent) continue;
+        const auto known = columns.find(r.table);
+        const TableKey* k = table_key(r.table);
+        if ((known != columns.end() && known->second.front() == r.column) || (k && std::string(k->columns.front()) == r.column)) add(r.table, r.column);
+    }
+    return out;
 }
 
 int apply_merge(Batch& batch, const MergePlan& plan) {

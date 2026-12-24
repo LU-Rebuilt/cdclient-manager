@@ -325,6 +325,83 @@ static void test_merge() {
     CHECK(compare(db, file("before.sqlite")).empty());
 }
 
+static void test_package() {
+    QTemporaryDir dir;
+    auto file = [&](const char* name) { return dir.filePath(name).toStdString(); };
+    {
+        DbManager db;
+        db.open(file("base"));
+        db.exec("CREATE TABLE Objects (id INT32, name TEXT4, scale REAL); INSERT INTO Objects VALUES (1,'one',0.1),(2,'two',1),(3,'three',NULL),(4,'',2);"
+                "CREATE TABLE ComponentsRegistry (id INT32, component_type INT32, component_id INT32); INSERT INTO ComponentsRegistry VALUES (1,2,10);"
+                "CREATE TABLE RenderComponent (id INT32, render_asset TEXT4); INSERT INTO RenderComponent VALUES (10,'x.nif');"
+                "CREATE TABLE Extra (id INT32, v INT32); INSERT INTO Extra VALUES (1,1);");
+        for (const char* to : {"mod", "open", "again"}) db.copy_to(file(to));
+    }
+    auto run = [](const std::string& path, const char* sql) { DbManager db; db.open(path); db.exec(sql); };
+    run(file("mod"), "UPDATE Objects SET name='two m', scale=0.3 WHERE id=2; UPDATE Objects SET name=NULL WHERE id=4; DELETE FROM Objects WHERE id=3;"
+                     "INSERT INTO Objects VALUES (5,'\"new\" m',0.7); INSERT INTO ComponentsRegistry VALUES (5,2,11); INSERT INTO RenderComponent VALUES (11,'m.nif'); UPDATE Extra SET v=2;");
+    ModPackage package = make_package(file("base"), file("mod"), {}, {});
+    package.name = "M";
+    const QByteArray json = write_package(package);
+    const ModPackage read = read_package(json);
+    CHECK(write_package(read) == json && read.rows.size() == package.rows.size() && read.new_numbers.at("Objects") == std::set<qlonglong>{5});
+    for (const char* bad : {"", "[]", "{}", "{\"format\":\"cdclient-package\",\"format_version\":2}",
+                            "{\"format\":\"cdclient-package\",\"format_version\":1,\"tables\":{\"Objects\":[{\"change\":\"remove\",\"key\":{},\"row\":{\"id\":1}}]}}",
+                            "{\"format\":\"cdclient-package\",\"format_version\":1,\"tables\":{\"Objects\":[{\"change\":\"edit\",\"key\":{\"id\":1},\"cells\":{\"name\":[1]}}]}}"}) {
+        bool refused = false;
+        try { read_package(bad); } catch (const DbError&) { refused = true; }
+        CHECK(refused);
+    }
+
+    auto merge = [&](DbManager& db, Editor& editor, const char* folder, bool renumber) {
+        QDir().mkpath(dir.filePath(folder));
+        const Unpacked u = unpack(db, nullptr, {read}, dir.filePath(folder));
+        MergePlan plan = plan_merge(db, u.base, u.sources);
+        if (renumber) plan = plan_merge(db, u.base, u.sources, new_numbers(db, u.sources, plan.clashes));
+        CHECK(editor.run("Merge", [&](Batch& b) { apply_merge(b, plan); }));
+        plan.notes << u.notes;
+        return plan;
+    };
+    {   // Into what it was made from: the mod itself
+        DbManager db;
+        db.open(file("again"));
+        QUndoStack undo;
+        Editor editor(db, &undo);
+        const MergePlan plan = merge(db, editor, "u1", false);
+        CHECK(std::none_of(plan.items.begin(), plan.items.end(), [](const MergeItem& i) { return i.conflict; }) && compare(db, file("mod")).empty());
+        const MergePlan twice = merge(db, editor, "u2", false);
+        CHECK(twice.items.empty() && twice.clashes.empty());
+    }
+    // Into one with other changes: another object 5 with parts of its own, object 2 with another name, no object 4
+    run(file("open"), "UPDATE Objects SET name='two o' WHERE id=2; DELETE FROM Objects WHERE id=4; DROP TABLE Extra;"
+                      "INSERT INTO Objects VALUES (5,'other',1); INSERT INTO ComponentsRegistry VALUES (5,2,11),(5,11,3); INSERT INTO RenderComponent VALUES (11,'o.nif');");
+    DbManager db;
+    db.open(file("open"));
+    db.copy_to(file("before"));
+    QUndoStack undo;
+    Editor editor(db, &undo);
+    const MergePlan plan = merge(db, editor, "u3", true);
+    CHECK(plan.notes.size() == 2);  // no Extra, no object 4
+    auto text = [&](const char* sql) { return db.first(sql).toString(); };
+    CHECK(text("SELECT name FROM Objects WHERE id=2;") == "two o" && std::abs(db.first("SELECT scale FROM Objects WHERE id=2;").toDouble() - 0.3) < 1e-6);
+    CHECK(text("SELECT name FROM Objects WHERE id=5;") == "other" && text("SELECT name FROM Objects WHERE id=6;") == "\"new\" m");
+    CHECK(text("SELECT group_concat(component_type || ':' || component_id) FROM (SELECT * FROM ComponentsRegistry WHERE id=5 ORDER BY component_type);") == "2:11,11:3");
+    CHECK(text("SELECT group_concat(component_type || ':' || component_id) FROM ComponentsRegistry WHERE id=6;") == "2:12");
+    CHECK(text("SELECT render_asset FROM RenderComponent WHERE id=12;") == "m.nif" && text("SELECT render_asset FROM RenderComponent WHERE id=11;") == "o.nif");
+    CHECK(!db.first("SELECT id FROM Objects WHERE id=3;").isValid());
+    undo.undo();
+    CHECK(compare(db, file("before")).empty());
+
+    // Through the window
+    Names names(db);
+    ReviewPanel review(editor, names);
+    CHECK(review.save_package(package, dir.filePath("m.cdpackage")));
+    MergePanel panel(editor, names);
+    CHECK(panel.add_source(dir.filePath("m.cdpackage")) && panel.compare() && !panel.plan().clashes.empty());
+    panel.give_new_numbers();
+    CHECK(panel.plan().clashes.empty() && panel.merge() && text("SELECT name FROM Objects WHERE id=6;") == "\"new\" m");
+}
+
 // Real databases: the open one and another client's
 static void test_merge_real(const char* path) {
     QTemporaryDir dir;
@@ -354,6 +431,12 @@ static void test_merge_real(const char* path) {
     CHECK(compare(db, other).empty());
     undo.undo();
     CHECK(compare(db, before).empty());
+    // And as a package
+    const ModPackage package = read_package(write_package(make_package(before, other, {}, {})));
+    CHECK(!package.empty());
+    const Unpacked u = unpack(db, nullptr, {package}, dir.path());
+    plan = plan_merge(db, u.base, u.sources);
+    CHECK(editor.run("Merge", [&](Batch& b) { apply_merge(b, plan); }) && compare(db, other).empty());
 }
 
 static void test_locale() {
@@ -1368,6 +1451,7 @@ int main(int argc, char** argv) {
     test_rows();
     test_compare();
     test_merge();
+    test_package();
     test_locale();
     test_encodings();
     test_relations();
