@@ -1435,7 +1435,8 @@ static void test_column_help_real(const QString& path) {
     }
     CHECK(columns > 1200);
 
-    Editor editor(db);
+    QUndoStack undo;
+    Editor editor(db, &undo);
     Names names(db);
     TableModel model(editor, names);
     model.load("BaseCombatAIComponent");
