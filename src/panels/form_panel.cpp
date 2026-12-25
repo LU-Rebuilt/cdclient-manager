@@ -670,7 +670,7 @@ void FormPanel::build_item() {
         auto* one = row_of({reference({"ObjectSkills", skill, "skillID"}, "SkillBehavior", "skillID"),
                             choice({"ObjectSkills", skill, "castOnType"},
                                    {{0, "0: when used"}, {1, "1: while worn"}, {2, "2: when picked up"}, {3, "3: used from the bag"},
-                                    {4, "4: used from the bag"}, {5, "5: skill of a faction"}}),
+                                    {4, "4: used from the bag"}, {5, "5: skill of a faction"}, {6, "6: weapon of a car"}}),
                             button("Remove", [this, skill] { editor_.remove("ObjectSkills", {skill}); })});
         static_cast<QHBoxLayout*>(one->layout())->setStretch(0, 1);
         form->addRow(one);
@@ -1313,8 +1313,8 @@ void FormPanel::build_property() {
 
     form = group("Rent");
     add(form, "Price in coins", line(at("minimumPrice"), "0: free"));
-    add(form, "For", row_of({line(at("rentDuration")), choice(at("durationType"), {{0, "forever"}, {6, "months"}})}));
-    auto* months = new QLabel("Other numbers have a unit we do not know. The game's panels show every rent in months.");
+    add(form, "For", row_of({line(at("rentDuration")), choice(at("durationType"), {{0, "forever"}, {1, "seconds"}, {2, "minutes"}, {3, "hours"}, {4, "days"}, {5, "weeks"}, {6, "months"}, {7, "years"}})}));
+    auto* months = new QLabel("The live game used only forever and months. The other units follow from their order and from test properties. The game's panels call it a month whatever is chosen.");
     months->setStyleSheet("color: gray;");
     months->setWordWrap(true);
     form->addRow("", months);
