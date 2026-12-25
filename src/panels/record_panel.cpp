@@ -84,9 +84,9 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     tree_ = new QTreeWidget;
     tree_->setObjectName("columns");
     tree_->setHeaderLabels({"Column", "Value", "Meaning", "What it does"});
-    tree_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    tree_->setColumnWidth(1, 240);
-    tree_->setColumnWidth(2, 240);
+    tree_->setColumnWidth(0, 240);
+    tree_->setColumnWidth(1, 200);
+    tree_->setColumnWidth(2, 200);
     tree_->setAlternatingRowColors(true);
     tree_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -278,10 +278,7 @@ void RecordPanel::add_section(const QString& title, const std::string& table, co
     if (!db_.has_table(table)) return;
     const QString table_name = QString::fromStdString(table);
     auto* section = new QTreeWidgetItem(tree_, {title});
-    if (const TableHelp* help = help_of(table)) {
-        section->setText(3, help->about);
-        section->setToolTip(0, help->about);
-    }
+    if (const TableHelp* help = help_of(table)) section->setToolTip(0, help->about);
     section->setData(0, TableRole, table_name);
     section->setData(0, RegistryRole, static_cast<qlonglong>(registry_rowid));
     if (!new_row.empty()) {
@@ -306,6 +303,7 @@ void RecordPanel::add_section(const QString& title, const std::string& table, co
     }
     if (rows.empty()) section->setText(1, "no rows");
     if (rows.size() == 200) section->setText(1, "the first 200 rows");
+    section->setFirstColumnSpanned(section->text(1).isEmpty());  // the title is longer than any column
     for (const auto& [rowid, values] : rows) {
         QTreeWidgetItem* parent = section;
         if (rows.size() > 1) {
