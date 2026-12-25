@@ -1314,7 +1314,7 @@ void FormPanel::build_property() {
     form = group("Rent");
     add(form, "Price in coins", line(at("minimumPrice"), "0: free"));
     add(form, "For", row_of({line(at("rentDuration")), choice(at("durationType"), {{0, "forever"}, {1, "seconds"}, {2, "minutes"}, {3, "hours"}, {4, "days"}, {5, "weeks"}, {6, "months"}, {7, "years"}})}));
-    auto* months = new QLabel("The live game used only forever and months. The other units follow from their order and from test properties. The game's panels call it a month whatever is chosen.");
+    auto* months = new QLabel("The live game used only forever and months. The game's panels call it a month whatever is chosen.");
     months->setStyleSheet("color: gray;");
     months->setWordWrap(true);
     form->addRow("", months);
