@@ -16,6 +16,7 @@ namespace resource_manager {
 
 // The zone from above: a dot for every object, the chosen ones on top. The wheel makes it larger,
 // and dragging moves it.
+// Drawn as the game's own map: x grows to the left and z upward.
 class ZoneMap : public QWidget {
     Q_OBJECT
 public:
@@ -23,7 +24,7 @@ public:
     void show_places(std::vector<QPointF> all);
     void choose(std::vector<QPointF> chosen);
     void show_ground(const QImage& picture, const QRectF& area);
-    // A place that is being chosen, and where it looks (degrees; 0 is down). Clicking asks for another.
+    // A place that is being chosen, and where it looks (degrees; 0 is up, 90 to the left). Clicking asks for another.
     void mark(std::optional<QPointF> spot, double turn = 0);
     // What the map covers: without the few objects that are far from all others.
     static QRectF frame(const std::vector<QPointF>& places);

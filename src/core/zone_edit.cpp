@@ -297,8 +297,8 @@ Ground::Ground(std::unique_ptr<lu::assets::TerrainFile> file) : file_(std::move(
                 const auto r = std::min(static_cast<uint32_t>(row), c.height - 2), k = std::min(static_cast<uint32_t>(col), c.width - 2);
                 const float here = c.heightmap[size_t(r) * c.width + k];
                 const float dx = (c.heightmap[size_t(r + 1) * c.width + k] - here) / c.scale, dz = (c.heightmap[size_t(r) * c.width + k + 1] - here) / c.scale;
-                // Light from the upper left
-                const float light = std::clamp((1 + 0.6f * dx + 0.6f * dz) / std::sqrt(1 + dx * dx + dz * dz), 0.25f, 1.5f);
+                // Light from the upper left of the map, where x and z are highest
+                const float light = std::clamp((1 - 0.6f * dx - 0.6f * dz) / std::sqrt(1 + dx * dx + dz * dz), 0.25f, 1.5f);
                 const float up = std::clamp((here - low) / std::max(high - low, 1.0f), 0.0f, 1.0f);
                 auto mix = [&](float deep, float top) { return std::clamp(static_cast<int>((deep + (top - deep) * up) * light), 0, 255); };
                 line[px] = qRgb(mix(70, 205), mix(95, 200), mix(105, 180));

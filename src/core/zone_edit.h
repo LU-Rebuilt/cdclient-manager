@@ -59,7 +59,7 @@ public:
     ~Ground();
     std::optional<double> height(double x, double z) const;
     std::optional<int> scene(double x, double z) const;
-    const QImage& picture() const { return picture_; }  // x to the right, z down
+    const QImage& picture() const { return picture_; }  // rows along z, columns along x, each from its lowest
     QRectF area() const { return area_; }               // what it covers
 
 private:

@@ -42,7 +42,7 @@ PlaceDialog::PlaceDialog(Editor& editor, Names& names, qlonglong object, QWidget
     turn_->setWrapping(true);
     turn_->setSingleStep(15);
     turn_->setSuffix("°");
-    turn_->setToolTip("Where its front points. 0 is down on the map, 90 to the right");
+    turn_->setToolTip("Where its front points. 0 is up on the map, 90 to the left");
     scale_ = number(0.001, 1e5, 3);  // the game has things of size 300
     scale_->setValue(1);
     scale_->setSingleStep(0.1);
@@ -70,8 +70,8 @@ PlaceDialog::PlaceDialog(Editor& editor, Names& names, qlonglong object, QWidget
 
     auto* form = new QFormLayout;
     form->addRow("Zone", zone_);
-    form->addRow("Across", x_);
-    form->addRow("Down", z_);
+    form->addRow("x (left)", x_);
+    form->addRow("z (up)", z_);
     auto* height = new QHBoxLayout;
     height->addWidget(y_, 1);
     height->addWidget(on_ground_);

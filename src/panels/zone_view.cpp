@@ -74,7 +74,7 @@ double ZoneMap::scale() const {
     return zoom_ * std::min(room.width() / std::max(frame_.width(), 1.0), room.height() / std::max(frame_.height(), 1.0));
 }
 
-QPointF ZoneMap::place(const QPointF& pixel) const { return middle_ + (pixel - QRectF(rect()).adjusted(14, 14, -14, -28).center()) / scale(); }
+QPointF ZoneMap::place(const QPointF& pixel) const { return middle_ - (pixel - QRectF(rect()).adjusted(14, 14, -14, -28).center()) / scale(); }
 
 void ZoneMap::wheelEvent(QWheelEvent* event) {
     if (all_.empty() && ground_.isNull()) return;
@@ -94,7 +94,7 @@ void ZoneMap::mouseMoveEvent(QMouseEvent* event) {
     if (!(event->buttons() & Qt::LeftButton)) return;
     if (!dragged_ && (event->position() - pressed_).manhattanLength() < QApplication::startDragDistance()) return;
     dragged_ = true;
-    middle_ -= (event->position() - last_) / scale();
+    middle_ += (event->position() - last_) / scale();
     last_ = event->position();
     update();
 }
@@ -122,14 +122,19 @@ void ZoneMap::paintEvent(QPaintEvent*) {
     const QRectF box = frame_;
     const QRectF room = QRectF(rect()).adjusted(14, 14, -14, -28);
     const double scale = this->scale();
-    auto pixel = [&](const QPointF& a) { return room.center() + (a - middle_) * scale; };
+    auto pixel = [&](const QPointF& a) { return room.center() - (a - middle_) * scale; };
     if (!ground_.isNull()) {
         p.setOpacity(0.7);
         p.setRenderHint(QPainter::SmoothPixmapTransform);
-        p.drawImage(QRectF(pixel(ground_area_.topLeft()), pixel(ground_area_.bottomRight())), ground_);
+        p.save();
+        p.translate(room.center());
+        p.scale(-scale, -scale);
+        p.translate(-middle_);
+        p.drawImage(ground_area_, ground_);
+        p.restore();
         p.setOpacity(1);
     }
-    // As in the outline of a property: x to the right, z down
+    // As the game's own map, and the outline of a property: x to the left, z up
     // What is outside is drawn at the edge
     auto at = [&](const QPointF& a) {
         return pixel({std::clamp(a.x(), box.left(), box.right()), std::clamp(a.y(), box.top(), box.bottom())});
@@ -146,7 +151,7 @@ void ZoneMap::paintEvent(QPaintEvent*) {
     for (const QPointF& a : chosen_) p.drawEllipse(at(a), 5, 5);
     if (mark_) {
         const double t = turn_ * std::numbers::pi / 180;
-        const QPointF m = pixel(*mark_), ahead(std::sin(t), std::cos(t)), side(ahead.y(), -ahead.x());
+        const QPointF m = pixel(*mark_), ahead(-std::sin(t), -std::cos(t)), side(ahead.y(), -ahead.x());
         p.setBrush(QColor(0xd0, 0x3b, 0x3b));
         p.setPen(QPen(Qt::white, 1.5));
         p.drawPolygon(QPolygonF{m + ahead * 20, m + ahead * 6 + side * 7, m + ahead * 6 - side * 7});
@@ -421,7 +426,7 @@ void ObjectZonesView::show_object(qlonglong object) {
                 auto* place = new QTreeWidgetItem(item, {QString("%1:  %2, %3, %4").arg(where).arg(one.x, 0, 'f', 1).arg(one.y, 0, 'f', 1).arg(one.z, 0, 'f', 1), {},
                                                          one.way == Placement::Way::Placed ? "placed" : one.way == Placement::Way::Spawner ? "spawner" : "spawner network"});
                 place->setData(0, Qt::UserRole, static_cast<uint>(i));
-                place->setToolTip(0, "Across, up, down on the map");
+                place->setToolTip(0, "x (to the left on the map), height, z (up on the map)");
             }
             if (p.entry.zone == zone) item->setExpanded(open);
             if (!again || p.entry.zone == zone) again = item;

@@ -38,6 +38,7 @@
 #include "panels/picture_dialog.h"
 #include "panels/textures_view.h"
 #include "panels/record_panel.h"
+#include "panels/zone_view.h"
 #include "panels/merge_panel.h"
 #include "panels/mods_panel.h"
 #include "panels/resolve_dialog.h"
@@ -56,6 +57,7 @@
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
@@ -2278,6 +2280,71 @@ static void test_outline() {
     CHECK(!read_outline("1 x 3").whole && read_outline("").whole && read_outline("").corners.isEmpty());
 }
 
+// The flat maps lie as the game's own: x to the left, z up
+static void test_map_directions() {
+    auto middle_of = [](const QImage& image, auto wanted) {
+        double x = 0, y = 0, n = 0;
+        for (int py = 0; py < image.height(); ++py)
+            for (int px = 0; px < image.width(); ++px)
+                if (wanted(image.pixelColor(px, py))) { x += px; y += py; ++n; }
+        return n > 0 ? QPointF(x / n, y / n) : QPointF(-1, -1);
+    };
+    auto red = [](const QColor& c) { return c.red() > 180 && c.green() < 90 && c.blue() < 90; };
+    auto green = [](const QColor& c) { return c.green() > c.red() + 90 && c.green() > c.blue() + 90; };
+    ZoneMap map;
+    map.resize(400, 414);  // the room for the map is 372 x 372, its middle at 200, 200
+    map.show_places({{0, 0}, {100, 0}, {0, 100}, {100, 100}});
+    map.grab();
+    auto drawn = [&](auto wanted) { return middle_of(map.grab().toImage().scaled(map.size()), wanted); };
+    map.mark(QPointF(90, 50), 0);
+    const QPointF at = drawn(red);
+    CHECK(at.x() < 80 && at.y() < 200);  // left, and its arrow up
+    map.mark(QPointF(50, 90), 90);
+    const QPointF turned = drawn(red);
+    CHECK(turned.y() < 80 && turned.x() < 200);  // up, and its arrow to the left
+
+    // A click gives the spot that is drawn there
+    std::vector<QPointF> asked;
+    QObject::connect(&map, &ZoneMap::clicked, [&](QPointF spot) { asked.push_back(spot); });
+    auto mouse = [&](QEvent::Type type, QPointF pixel) {
+        const bool up = type == QEvent::MouseButtonRelease;
+        QMouseEvent e(type, pixel, map.mapToGlobal(pixel), type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, up ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&map, &e);
+    };
+    auto click = [&](QPointF pixel) {
+        mouse(QEvent::MouseButtonPress, pixel);
+        mouse(QEvent::MouseButtonRelease, pixel);
+        return asked.empty() ? QPointF() : asked.back();
+    };
+    const QPointF corner = click({20, 20}), other = click({380, 380});
+    CHECK(asked.size() == 2 && corner.x() > 95 && corner.y() > 95 && other.x() < 5 && other.y() < 5);
+    // Dragging takes the map along
+    mouse(QEvent::MouseButtonPress, {200, 200});
+    mouse(QEvent::MouseMove, {260, 230});
+    mouse(QEvent::MouseButtonRelease, {260, 230});
+    const QPointF moved = drawn(red) - turned;
+    CHECK(asked.size() == 2 && std::abs(moved.x() - 60) < 2 && std::abs(moved.y() - 30) < 2);
+    const QPointF same = click({80, 50});
+    CHECK(std::abs(same.x() - corner.x()) < 0.01 && std::abs(same.y() - corner.y()) < 0.01);
+
+    // The ground's picture has x along its rows and z down its columns: high x, low z is left and below
+    QImage ground(100, 100, QImage::Format_ARGB32);
+    ground.fill(Qt::black);
+    for (int z = 0; z < 20; ++z) for (int x = 80; x < 100; ++x) ground.setPixelColor(x, z, QColor(0, 255, 0));
+    map.show_places({{0, 0}, {100, 100}});
+    map.show_ground(ground, QRectF(0, 0, 100, 100));
+    const QPointF field = drawn(green);
+    CHECK(field.x() > 20 && field.x() < 100 && field.y() > 300);
+
+    // An outline that is widest at high x and high z
+    OutlineView outline;
+    outline.resize(230, 230);
+    outline.show_path("0 0 100  100 0 100  100 0 0");
+    const QColor base = outline.palette().color(QPalette::Base);
+    QImage shape = outline.grab().toImage().scaled(outline.size());
+    CHECK(shape.pixelColor(60, 60) != base && shape.pixelColor(170, 160) == base);
+}
+
 static void test_property(const char* path) {
     QTemporaryDir dir;
     const std::string copy = dir.filePath("property.sqlite").toStdString(), original = dir.filePath("original.sqlite").toStdString();
@@ -3295,6 +3362,7 @@ int main(int argc, char** argv) {
     test_chances();
     test_missions();
     test_outline();
+    test_map_directions();
     test_bulk();
     test_client_files();
     test_pictures();

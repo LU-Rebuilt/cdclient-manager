@@ -56,10 +56,10 @@ void OutlineView::paintEvent(QPaintEvent*) {
     const QRectF box = outline_.corners.boundingRect();
     const QRectF room = QRectF(rect()).adjusted(16, 16, -16, -30);
     const double scale = std::min(room.width() / std::max(box.width(), 1.0), room.height() / std::max(box.height(), 1.0));
-    // As on a map of the zone: x to the right, z down
+    // As on a map of the zone: x to the left, z up
     QTransform at;
     at.translate(room.center().x(), room.center().y());
-    at.scale(scale, scale);
+    at.scale(-scale, -scale);
     at.translate(-box.center().x(), -box.center().y());
     QColor fill = palette().color(QPalette::Highlight);
     p.setPen(QPen(fill, 2));
