@@ -41,8 +41,18 @@ QString reward_text(DbManager& db, Names& names, int type, qlonglong value, int 
     (void)db;
     switch (type) {
         case 0: return names.name("Objects", value) + (count > 1 ? QString(" x %1").arg(count) : QString());
+        case 1: return QString("emote %1").arg(names.name("Emotes", value));
+        case 2: return QString("%1 more imagination").arg(value);
+        case 3: return QString("%1 more life").arg(value);
         case 4: return QString("%1 more places in the backpack").arg(value);
+        case 5: return QString("%1 more places for models").arg(value);
+        case 6: return QString("%1 more places for behaviors").arg(value);
+        case 7: return QString("%1 more coins in the wallet").arg(value);
+        case 8: return QString("%1 more places in the vault").arg(value);
         case 9: return QString("runs at %1 % speed").arg(value / 5.0);  // 500 is the usual speed
+        // Without them it is 4 life and 6 imagination
+        case 11: return QString("comes back with %1 life after being smashed").arg(value);
+        case 12: return QString("comes back with %1 imagination after being smashed").arg(value);
         default: return QString("reward of type %1: %2").arg(type).arg(value);
     }
 }
