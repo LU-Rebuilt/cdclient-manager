@@ -319,7 +319,10 @@ bool ScriptsPanel::open_script(const QString& path, int line) {
                                                    : QString("%1 is not among the client's files%2").arg(path, path.contains("server", Qt::CaseInsensitive) ? ". It does not have all scripts of the server" : ""));
                 return false;
             }
-            Open open{file.mid(res_.size() + 1), ScriptText(content(file)), nullptr};
+            // As it is spelled there. On Windows and macOS a file is found under any case
+            QString name = file.mid(res_.size() + 1);
+            for (const QString& f : script_files(res_)) if (script_key(f) == key) name = f;
+            Open open{name, ScriptText(content(file)), nullptr};
             open.document = ScriptEdit::make_document(open.saved.text(), this);
             connect(open.document, &QTextDocument::modificationChanged, this, [this] {
                 show_title();
