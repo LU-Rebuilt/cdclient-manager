@@ -1416,6 +1416,9 @@ static void test_column_help() {
     CHECK(value_meaning("Missions", "HUDStates", "4,5").contains("; ") && value_meaning("Objects", "id", 1).isEmpty());
     CHECK(help_text("VehiclePhysics", "fMass").contains("<b>fMass</b>") && help_text("Objects", "nothing").isEmpty());
     CHECK(help_text("BaseCombatAIComponent", "combatStartDelay").contains("Unit: seconds"));
+    // A guess says so
+    CHECK(help_text("Objects", "HQ_valid").contains("Guess: ") && about_text(*help_of("Objects", "HQ_valid")).startsWith("Guess: "));
+    CHECK(!help_text("Objects", "id").contains("uess") && about_text(*help_of("Objects", "id")) == help_of("Objects", "id")->about);
     // No list may fill the screen
     CHECK(help_text("SkillBehavior", "cooldowngroup").count("<br>") < 25);
 }
@@ -1452,6 +1455,8 @@ static void test_column_help_real(const QString& path) {
     if (!tree) return;
     const auto found = tree->findItems("death_behavior", Qt::MatchExactly | Qt::MatchRecursive, 0);
     CHECK(!found.isEmpty() && !found.first()->text(2).isEmpty() && found.first()->text(3) == help_of("DestructibleComponent", "death_behavior")->about);
+    const auto guess = tree->findItems("HQ_valid", Qt::MatchExactly | Qt::MatchRecursive, 0);
+    CHECK(!guess.isEmpty() && guess.first()->text(3).startsWith("Guess: ") && guess.first()->toolTip(3).contains("Guess: "));
 }
 
 static void test_real(const QString& path) {

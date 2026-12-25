@@ -322,7 +322,7 @@ void RecordPanel::add_section(const QString& title, const std::string& table, co
             QString meaning = names_.meaning(table, column, value);
             if (meaning.isEmpty()) meaning = value_meaning(table, column, value);
             const ColumnHelp* help = help_of(table, column);
-            auto* item = new QTreeWidgetItem(parent, {QString::fromStdString(column), DbManager::display(value), meaning, help ? help->about : QString()});
+            auto* item = new QTreeWidgetItem(parent, {QString::fromStdString(column), DbManager::display(value), meaning, help ? about_text(*help) : QString()});
             const QString tip = help_text(table, column);
             for (int c : {0, 3}) item->setToolTip(c, tip);
             item->setToolTip(2, meaning);

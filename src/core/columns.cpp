@@ -46,13 +46,17 @@ const ColumnHelp* help_of(const std::string& table, const std::string& column) {
     return it == t->columns.end() ? nullptr : &it->second;
 }
 
+QString about_text(const ColumnHelp& help) {
+    return (help.sure == "guess" ? QString("Guess: ") : QString()) + help.about;
+}
+
 QString help_text(const std::string& table, const std::string& column) {
     const ColumnHelp* h = help_of(table, column);
     if (!h) return {};
     static const std::map<QString, QString> readers = {
         {"client", "Read by the game"}, {"server", "Read by the server only"}, {"both", "Read by the game and the server"}, {"nothing", "Nothing is known to read it"}};
-    static const std::map<QString, QString> certainty = {{"guess", "A guess"}, {"server", "As DarkflameServer does it"}};
-    QString out = "<b>" + QString::fromStdString(column).toHtmlEscaped() + "</b><br>" + h->about.toHtmlEscaped();
+    static const std::map<QString, QString> certainty = {{"guess", "Why it is a guess"}, {"server", "As DarkflameServer does it"}};
+    QString out = "<b>" + QString::fromStdString(column).toHtmlEscaped() + "</b><br>" + about_text(*h).toHtmlEscaped();
     if (!h->unit.isEmpty()) out += "<br>Unit: " + h->unit.toHtmlEscaped();
     // Lists such as every kind of cooldown would fill the screen; the cell itself says what it is
     constexpr size_t kShown = 16;

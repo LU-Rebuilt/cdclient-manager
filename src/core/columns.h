@@ -27,6 +27,8 @@ struct TableHelp {
 const std::map<std::string, TableHelp>& column_help();
 const TableHelp* help_of(const std::string& table);
 const ColumnHelp* help_of(const std::string& table, const std::string& column);
+// What it does, in one line; "Guess: ..." when it is one.
+QString about_text(const ColumnHelp& help);
 // Rich text for a tooltip, or empty.
 QString help_text(const std::string& table, const std::string& column);
 // What a number stands for, such as "aggressive"; for a list in a text all of them. Empty when it stands for nothing.
