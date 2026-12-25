@@ -1,4 +1,5 @@
 #include "table_model.h"
+#include "columns.h"
 
 #include <QColor>
 #include <algorithm>
@@ -65,7 +66,8 @@ QVariant TableModel::data(const QModelIndex& index, int role) const {
         case Qt::EditRole: return DbManager::display(v);
         case Qt::ForegroundRole: return v.isValid() ? QVariant() : QVariant(QColor(Qt::gray));
         case Qt::ToolTipRole: {
-            const QString meaning = names_.meaning(table_, columns_[index.column()].name, v);
+            QString meaning = names_.meaning(table_, columns_[index.column()].name, v);
+            if (meaning.isEmpty()) meaning = value_meaning(table_, columns_[index.column()].name, v);
             return meaning.isEmpty() ? QVariant() : QVariant(meaning);
         }
         default: return {};
@@ -76,8 +78,10 @@ QVariant TableModel::headerData(int section, Qt::Orientation orientation, int ro
     if (orientation == Qt::Vertical) return role == Qt::DisplayRole ? QVariant(section + 1) : QVariant();
     const std::string& name = columns_[section].name;
     if (role == Qt::DisplayRole) return QString::fromStdString(name);
-    if (role == Qt::ToolTipRole)
+    if (role == Qt::ToolTipRole) {
+        if (const QString help = help_text(table_, name); !help.isEmpty()) return help;
         if (const Relation* r = relation_of(table_, name)) return QString("Refers to %1.%2").arg(r->parent, r->parent_column);
+    }
     return {};
 }
 

@@ -1,4 +1,5 @@
 #include "table_view_panel.h"
+#include "core/columns.h"
 #include "picker.h"
 #include "picture_dialog.h"
 
@@ -95,7 +96,10 @@ void TableViewPanel::refresh_table_list() {
     table_list_->clear();
     if (!db_.is_open()) return;
     for (const auto& name : db_.table_names())
-        if (!name.starts_with("_") && !name.starts_with("sqlite_")) table_list_->addItem(QString::fromStdString(name));
+        if (!name.starts_with("_") && !name.starts_with("sqlite_")) {
+            auto* item = new QListWidgetItem(QString::fromStdString(name), table_list_);
+            if (const TableHelp* help = help_of(name)) item->setToolTip(help->about);
+        }
 }
 
 void TableViewPanel::load_table(const std::string& table, const std::string& where, const QString& why) {

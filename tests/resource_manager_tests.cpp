@@ -1,5 +1,6 @@
 // Tests for the database part. With a path to a CDClient SQLite file, also adds every relation
 // of its diagram to a copy. With the client's res folder after it, paints minifigs too.
+#include "columns.h"
 #include "db_manager.h"
 #include "schema_patcher.h"
 #include "sysdiagrams_decoder.h"
@@ -1394,6 +1395,62 @@ static void test_relations() {
     CHECK(!patcher.apply_patch("bad").success);
     CHECK(one(db, "SELECT count(*) FROM sqlite_master WHERE name='half'") == "0");
     CHECK(one(db, "PRAGMA foreign_keys") == "1");
+}
+
+// What the columns are: src/core/columns.json
+static void test_column_help() {
+    CHECK(column_help().size() > 150 && help_of("Objects") && !help_of("Nothing") && !help_of("Objects", "nothing"));
+    for (const auto& [table, t] : column_help()) {
+        CHECK(!t.about.isEmpty() && !t.columns.empty());
+        for (const auto& [column, c] : t.columns) {
+            CHECK(!c.about.isEmpty() && !c.source.isEmpty());
+            CHECK(QStringList({"client", "server", "both", "nothing"}).contains(c.used));
+            CHECK(QStringList({"code", "data", "server", "guess"}).contains(c.sure));
+            const QStringList refers = c.refers.split('.');
+            CHECK(c.refers.isEmpty() || (refers.size() == 2 && help_of(refers[0].toStdString(), refers[1].toStdString())));
+        }
+    }
+    CHECK(value_meaning("Rewards", "RewardType", 9) == "run speed");
+    CHECK(value_meaning("Rewards", "RewardType", 10).isEmpty() && value_meaning("Rewards", "RewardType", QVariant()).isEmpty());
+    CHECK(value_meaning("PropertyTemplate", "durationType", 6.0) == "calendar months" && value_meaning("PropertyTemplate", "durationType", 6.5).isEmpty());
+    CHECK(value_meaning("Missions", "HUDStates", "4,5").contains("; ") && value_meaning("Objects", "id", 1).isEmpty());
+    CHECK(help_text("VehiclePhysics", "fMass").contains("<b>fMass</b>") && help_text("Objects", "nothing").isEmpty());
+    CHECK(help_text("BaseCombatAIComponent", "combatStartDelay").contains("Unit: seconds"));
+    // No list may fill the screen
+    CHECK(help_text("SkillBehavior", "cooldowngroup").count("<br>") < 25);
+}
+
+// Every table and column has an explanation, and the table view shows it.
+static void test_column_help_real(const QString& path) {
+    DbManager db;
+    db.open(path.toStdString());
+    int columns = 0;
+    for (const std::string& table : db.table_names()) {
+        if (table.starts_with("_") || table.starts_with("sqlite_")) continue;
+        CHECK(help_of(table));
+        for (const std::string& column : db.column_names(table)) {
+            ++columns;
+            CHECK(help_of(table, column));
+        }
+    }
+    CHECK(columns > 1200);
+
+    Editor editor(db);
+    Names names(db);
+    TableModel model(editor, names);
+    model.load("BaseCombatAIComponent");
+    int c = 0;
+    while (model.column(c) != "behaviorType") ++c;
+    CHECK(model.headerData(c, Qt::Horizontal, Qt::ToolTipRole).toString().contains("turret"));
+    CHECK(model.data(model.index(0, c), Qt::ToolTipRole).toString() == value_meaning("BaseCombatAIComponent", "behaviorType", model.value(model.index(0, c))));
+
+    RecordPanel panel(editor, names);
+    panel.show_record("Objects", 6351);  // a Stromling
+    const auto* tree = panel.findChild<QTreeWidget*>("columns");
+    CHECK(tree && tree->columnCount() == 4);
+    if (!tree) return;
+    const auto found = tree->findItems("death_behavior", Qt::MatchExactly | Qt::MatchRecursive, 0);
+    CHECK(!found.isEmpty() && !found.first()->text(2).isEmpty() && found.first()->text(3) == help_of("DestructibleComponent", "death_behavior")->about);
 }
 
 static void test_real(const QString& path) {
@@ -3110,7 +3167,7 @@ static void test_new_pictures(const char* path, const char* res) {
         const double known = db.first("SELECT COUNT(DISTINCT " + c + ") FROM " + t + " WHERE " + c + " IN (SELECT IconID FROM Icons);").toDouble();
         CHECK(all > 0 && known >= all * 0.8);
     }
-    CHECK(columns == 12 && !names_icon("mapIcon", "iconState") && !names_icon("Objects", "id"));
+    CHECK(columns == 11 && !names_icon("mapIcon", "iconID") && !names_icon("mapIcon", "iconState") && !names_icon("Objects", "id"));
 
     // The jetpack gets another icon
     const int64_t look = db.first("SELECT r.rowid FROM ComponentsRegistry c JOIN RenderComponent r ON r.id=c.component_id WHERE c.id=1727 AND c.component_type=2;").toLongLong();
@@ -3228,6 +3285,7 @@ int main(int argc, char** argv) {
     test_locale();
     test_encodings();
     test_relations();
+    test_column_help();
     test_chances();
     test_missions();
     test_outline();
@@ -3238,6 +3296,7 @@ int main(int argc, char** argv) {
     test_scripts();
     if (argc > 1) {
         test_real(argv[1]);
+        test_column_help_real(argv[1]);
         test_loot(argv[1]);
         test_merge_real(argv[1]);
         test_missing(argv[1], argc > 2 ? argv[2] : nullptr);

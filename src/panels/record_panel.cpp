@@ -1,4 +1,5 @@
 #include "record_panel.h"
+#include "core/columns.h"
 #include "core/client_files.h"
 #include "core/goods.h"
 #include "core/scripts.h"
@@ -81,9 +82,11 @@ RecordPanel::RecordPanel(Editor& editor, Names& names, QWidget* parent)
     title_->setStyleSheet("font-weight:bold; font-size:14px;");
     title_->setWordWrap(true);
     tree_ = new QTreeWidget;
-    tree_->setHeaderLabels({"Column", "Value", "Meaning"});
+    tree_->setObjectName("columns");
+    tree_->setHeaderLabels({"Column", "Value", "Meaning", "What it does"});
     tree_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    tree_->setColumnWidth(1, 320);
+    tree_->setColumnWidth(1, 240);
+    tree_->setColumnWidth(2, 240);
     tree_->setAlternatingRowColors(true);
     tree_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -275,6 +278,10 @@ void RecordPanel::add_section(const QString& title, const std::string& table, co
     if (!db_.has_table(table)) return;
     const QString table_name = QString::fromStdString(table);
     auto* section = new QTreeWidgetItem(tree_, {title});
+    if (const TableHelp* help = help_of(table)) {
+        section->setText(3, help->about);
+        section->setToolTip(0, help->about);
+    }
     section->setData(0, TableRole, table_name);
     section->setData(0, RegistryRole, static_cast<qlonglong>(registry_rowid));
     if (!new_row.empty()) {
@@ -314,8 +321,13 @@ void RecordPanel::add_section(const QString& title, const std::string& table, co
             item->setData(0, RowRole, rows.size() > 1 && item == section ? QVariant() : QVariant(static_cast<qlonglong>(rowid)));
         }
         for (const auto& [column, value] : values) {
-            auto* item = new QTreeWidgetItem(parent, {QString::fromStdString(column), DbManager::display(value),
-                                                      names_.meaning(table, column, value)});
+            QString meaning = names_.meaning(table, column, value);
+            if (meaning.isEmpty()) meaning = value_meaning(table, column, value);
+            const ColumnHelp* help = help_of(table, column);
+            auto* item = new QTreeWidgetItem(parent, {QString::fromStdString(column), DbManager::display(value), meaning, help ? help->about : QString()});
+            const QString tip = help_text(table, column);
+            for (int c : {0, 3}) item->setToolTip(c, tip);
+            item->setToolTip(2, meaning);
             item->setData(0, TableRole, table_name);
             item->setData(0, RowRole, static_cast<qlonglong>(rowid));
             item->setData(0, ColumnRole, QString::fromStdString(column));

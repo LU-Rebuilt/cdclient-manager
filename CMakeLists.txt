@@ -87,6 +87,7 @@ add_executable(resource_manager
     src/core/table_model.cpp                    src/core/table_model.h
     src/core/editor.cpp                         src/core/editor.h
     src/core/relations.cpp                      src/core/relations.h
+    src/core/columns.cpp                        src/core/columns.h
     src/core/fdb_files.cpp                      src/core/fdb_files.h
     src/core/compare.cpp                        src/core/compare.h
     src/core/locale_file.cpp                    src/core/locale_file.h
@@ -169,6 +170,7 @@ add_executable(resource_manager
     ${SKILL_EDITOR}/undo_commands.cpp          ${SKILL_EDITOR}/undo_commands.h
     ${SKILL_EDITOR}/zoomable_view.h
 )
+qt_add_resources(resource_manager "columns" PREFIX "/" BASE src/core FILES src/core/columns.json)
 target_compile_definitions(resource_manager PRIVATE RESOURCE_MANAGER_VERSION="${PROJECT_VERSION}-beta.4")
 target_link_libraries(resource_manager PRIVATE
     qt_common
@@ -211,6 +213,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/core/table_model.cpp                    src/core/table_model.h
         src/core/editor.cpp                         src/core/editor.h
         src/core/relations.cpp
+        src/core/columns.cpp
         src/core/fdb_files.cpp
         src/core/compare.cpp
         src/core/locale_file.cpp
@@ -275,6 +278,7 @@ if(PROJECT_IS_TOP_LEVEL)
         src/loot/vendor_panel.cpp                   src/loot/vendor_panel.h
         src/loot/simulator_panel.cpp                src/loot/simulator_panel.h
     )
+    qt_add_resources(resource_manager_tests "columns" PREFIX "/" BASE src/core FILES src/core/columns.json)
     target_include_directories(resource_manager_tests PRIVATE src src/core ${NIF_VIEWER} ${GFX_EDITOR})
     target_link_libraries(resource_manager_tests PRIVATE ZLIB::ZLIB gl_viewport lu_assets Qt6::Widgets Qt6::OpenGL SQLite::SQLite3)
     add_test(NAME resource_manager_tests COMMAND resource_manager_tests)
