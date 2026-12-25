@@ -4,6 +4,8 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
 
 *Up to v1.0.0-beta.1 this was called CDClient Manager.*
 
+![An enemy in the Resource Manager: its health, faction and way of fighting beside its animated model](docs/images/object-form.png)
+
 ## Getting started
 
 1. Download it from the [releases](https://github.com/LU-Rebuilt/resource-manager/releases):
@@ -17,6 +19,12 @@ An editor for what is in the client of LEGO Universe: its database (CDClient) wi
 New to this? [Your first mod](docs/first-mod.md) goes through all of it once, from a hat to a package for others.
 
 ## Features
+
+![Where an object stands, on a map of the zone](docs/images/where-it-stands.png)
+
+![A script with its colors, and what Lua says about it](docs/images/scripts.png)
+
+![References that lead nowhere, listed by table](docs/images/broken-references.png)
 
 - **Objects & Missions** — One object, mission, skill, activity, zone, item set, buff, effect or precondition at a time, with its rows from the tables that describe it. Objects show their components: add or remove one, give an object its own copy of a shared one, or duplicate the whole object
   - **New NPC** — A whole minifig NPC in one step: looks and clothes (also taken over from another one), missions, shop, health, skills and scripts. A preview shows it while you choose
